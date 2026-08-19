@@ -1,0 +1,345 @@
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Hera.Infrastructure;
+using Hera.Infrastructure.Services;
+
+namespace Hera.API.Controllers;
+
+[ApiController]
+[Route("api/v1/data/{entity}")]
+public class DataController : ControllerBase
+{
+    private readonly HeraDbContext _context;
+
+    public DataController(HeraDbContext context)
+    {
+        _context = context;
+    }
+
+    /// <summary>
+    /// GET /api/v1/data/{entity}
+    /// Query records with optional filtering, field selection, sorting, pagination
+    /// Params: fields=col1,col2 | filter=status=='Submitted' | sort=-created_at | limit=50 | cursor=...
+    /// </summary>
+    [HttpGet]
+    public async Task<IActionResult> ListRecords(
+        string entity,
+        [FromQuery] string? fields = null,
+        [FromQuery] string? filter = null,
+        [FromQuery] string? sort = null,
+        [FromQuery] int? limit = null,
+        [FromQuery] string? cursor = null)
+    {
+        try
+        {
+            // Load entity definition
+            var entityDef = await _context.EntityDefinitions
+                .Include(e => e.Fields)
+                .FirstOrDefaultAsync(e => e.Name == entity);
+
+            if (entityDef == null)
+            {
+                return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            // Build query
+            var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
+
+            if (!string.IsNullOrEmpty(fields))
+            {
+                var fieldList = fields.Split(',').Select(f => f.Trim()).ToList();
+                queryBuilder.SelectFields(fieldList);
+            }
+            else
+            {
+                queryBuilder.SelectFields(null); // Defaults to in_list_view fields
+            }
+
+            queryBuilder.Filter(filter);
+
+            if (!string.IsNullOrEmpty(sort))
+            {
+                var sortFields = ParseSortFields(sort);
+                queryBuilder.Sort(sortFields);
+            }
+
+            if (limit.HasValue)
+            {
+                queryBuilder.Limit(limit.Value);
+            }
+
+            // Execute query
+            var (sql, parameters) = queryBuilder.BuildSelectQuery();
+            var connection = _context.Database.GetDbConnection();
+            await connection.OpenAsync();
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = sql;
+                foreach (var (key, value) in parameters)
+                {
+                    var param = command.CreateParameter();
+                    param.ParameterName = key;
+                    param.Value = value;
+                    command.Parameters.Add(param);
+                }
+
+                using (var reader = await command.ExecuteReaderAsync())
+                {
+                    var records = new List<Dictionary<string, object>>();
+                    var columnNames = new List<string>();
+
+                    // Read schema
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        columnNames.Add(reader.GetName(i));
+                    }
+
+                    // Read rows
+                    while (await reader.ReadAsync())
+                    {
+                        var record = new Dictionary<string, object>();
+                        for (int i = 0; i < reader.FieldCount; i++)
+                        {
+                            record[columnNames[i]] = reader.IsDBNull(i) ? null! : reader.GetValue(i);
+                        }
+                        records.Add(record);
+                    }
+
+                    // Check if there are more (we limited by +1)
+                    var hasMore = records.Count > (limit ?? 20);
+                    if (hasMore)
+                    {
+                        records = records.Take(limit ?? 20).ToList();
+                    }
+
+                    return Ok(new
+                    {
+                        entity,
+                        count = records.Count,
+                        hasMore,
+                        records
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// GET /api/v1/data/{entity}/{id}
+    /// Fetch a single record by ID
+    /// </summary>
+    [HttpGet("{id}")]
+    public async Task<IActionResult> GetRecord(string entity, Guid id)
+    {
+        try
+        {
+            var entityDef = await _context.EntityDefinitions
+                .Include(e => e.Fields)
+                .FirstOrDefaultAsync(e => e.Name == entity);
+
+            if (entityDef == null)
+            {
+                return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
+            queryBuilder.SelectFields(null); // All fields
+            var (sql, parameters) = queryBuilder.BuildSelectByIdQuery(id);
+
+            var connection = _context.Database.GetDbConnection();
+            await connection.OpenAsync();
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = sql;
+                foreach (var (key, value) in parameters)
+                {
+                    var param = command.CreateParameter();
+                    param.ParameterName = key;
+                    param.Value = value;
+                    command.Parameters.Add(param);
+                }
+
+                using (var reader = await command.ExecuteReaderAsync())
+                {
+                    if (!await reader.ReadAsync())
+                    {
+                        return NotFound(new { error = "Record not found" });
+                    }
+
+                    var record = new Dictionary<string, object>();
+                    for (int i = 0; i < reader.FieldCount; i++)
+                    {
+                        record[reader.GetName(i)] = reader.IsDBNull(i) ? null! : reader.GetValue(i);
+                    }
+
+                    return Ok(new { entity, record });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// POST /api/v1/data/{entity}
+    /// Create a new record
+    /// </summary>
+    [HttpPost]
+    public async Task<IActionResult> CreateRecord(string entity, [FromBody] Dictionary<string, object> values)
+    {
+        try
+        {
+            var entityDef = await _context.EntityDefinitions
+                .Include(e => e.Fields)
+                .FirstOrDefaultAsync(e => e.Name == entity);
+
+            if (entityDef == null)
+            {
+                return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
+            var (sql, parameters) = queryBuilder.BuildInsertQuery(values);
+
+            var connection = _context.Database.GetDbConnection();
+            await connection.OpenAsync();
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = sql;
+                foreach (var (key, value) in parameters)
+                {
+                    var param = command.CreateParameter();
+                    param.ParameterName = key;
+                    param.Value = value;
+                    command.Parameters.Add(param);
+                }
+
+                var newId = await command.ExecuteScalarAsync();
+                return Created($"/api/v1/data/{entity}/{newId}", new { id = newId });
+            }
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// PATCH /api/v1/data/{entity}/{id}
+    /// Update a record
+    /// </summary>
+    [HttpPatch("{id}")]
+    public async Task<IActionResult> UpdateRecord(string entity, Guid id, [FromBody] Dictionary<string, object> values)
+    {
+        try
+        {
+            var entityDef = await _context.EntityDefinitions
+                .Include(e => e.Fields)
+                .FirstOrDefaultAsync(e => e.Name == entity);
+
+            if (entityDef == null)
+            {
+                return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
+            var (sql, parameters) = queryBuilder.BuildUpdateQuery(id, values);
+
+            var connection = _context.Database.GetDbConnection();
+            await connection.OpenAsync();
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = sql;
+                foreach (var (key, value) in parameters)
+                {
+                    var param = command.CreateParameter();
+                    param.ParameterName = key;
+                    param.Value = value;
+                    command.Parameters.Add(param);
+                }
+
+                await command.ExecuteNonQueryAsync();
+                return Ok(new { id, updated = true });
+            }
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// DELETE /api/v1/data/{entity}/{id}
+    /// Delete a record
+    /// </summary>
+    [HttpDelete("{id}")]
+    public async Task<IActionResult> DeleteRecord(string entity, Guid id)
+    {
+        try
+        {
+            var entityDef = await _context.EntityDefinitions
+                .FirstOrDefaultAsync(e => e.Name == entity);
+
+            if (entityDef == null)
+            {
+                return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            var queryBuilder = new QueryBuilder(entityDef, new());
+            var (sql, parameters) = queryBuilder.BuildDeleteQuery(id);
+
+            var connection = _context.Database.GetDbConnection();
+            await connection.OpenAsync();
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = sql;
+                foreach (var (key, value) in parameters)
+                {
+                    var param = command.CreateParameter();
+                    param.ParameterName = key;
+                    param.Value = value;
+                    command.Parameters.Add(param);
+                }
+
+                var rowsDeleted = await command.ExecuteNonQueryAsync();
+                return Ok(new { id, deleted = rowsDeleted > 0 });
+            }
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    private List<(string Field, bool Descending)> ParseSortFields(string sortParam)
+    {
+        var result = new List<(string, bool)>();
+        var fields = sortParam.Split(',');
+
+        foreach (var field in fields)
+        {
+            var trimmed = field.Trim();
+            if (trimmed.StartsWith('-'))
+            {
+                result.Add((trimmed.Substring(1), true));
+            }
+            else
+            {
+                result.Add((trimmed, false));
+            }
+        }
+
+        return result;
+    }
+}
