@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Hera.Core.Auth;
+using Hera.Core.Metadata;
 
 namespace Hera.Infrastructure;
 
@@ -9,14 +10,26 @@ public class HeraDbContext : DbContext
     {
     }
 
+    // Auth
     public DbSet<User> Users => Set<User>();
     public DbSet<Role> Roles => Set<Role>();
     public DbSet<UserRole> UserRoles => Set<UserRole>();
+
+    // Metadata
+    public DbSet<Module> Modules => Set<Module>();
+    public DbSet<EntityDefinition> EntityDefinitions => Set<EntityDefinition>();
+    public DbSet<FieldDefinition> FieldDefinitions => Set<FieldDefinition>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
+        ConfigureAuth(modelBuilder);
+        ConfigureMetadata(modelBuilder);
+    }
+
+    private static void ConfigureAuth(ModelBuilder modelBuilder)
+    {
         // User
         modelBuilder.Entity<User>(entity =>
         {
@@ -48,6 +61,53 @@ public class HeraDbContext : DbContext
             entity.HasOne(e => e.Role)
                 .WithMany()
                 .HasForeignKey(e => e.RoleId);
+        });
+    }
+
+    private static void ConfigureMetadata(ModelBuilder modelBuilder)
+    {
+        // Module
+        modelBuilder.Entity<Module>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.Name).IsUnique();
+            entity.Property(e => e.Name).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.Label).IsRequired().HasMaxLength(256);
+            entity.Property(e => e.SortOrder).HasDefaultValue(0);
+        });
+
+        // EntityDefinition
+        modelBuilder.Entity<EntityDefinition>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.Name).IsUnique();
+            entity.HasIndex(e => e.TableName).IsUnique();
+            entity.Property(e => e.Name).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.Label).IsRequired().HasMaxLength(256);
+            entity.Property(e => e.TableName).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.NamingRule).HasMaxLength(128);
+            entity.Property(e => e.Version).HasDefaultValue(1);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.ModifiedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.HasOne(e => e.Module)
+                .WithMany(m => m.Entities)
+                .HasForeignKey(e => e.ModuleId);
+        });
+
+        // FieldDefinition
+        modelBuilder.Entity<FieldDefinition>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.FieldName).IsRequired().HasMaxLength(128);
+            entity.Property(e => e.Label).IsRequired().HasMaxLength(256);
+            entity.Property(e => e.Options).HasMaxLength(1000);
+            entity.Property(e => e.DependsOn).HasMaxLength(1000);
+            entity.Property(e => e.ValidationExpression).HasMaxLength(1000);
+            entity.Property(e => e.DefaultValue).HasMaxLength(500);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.HasOne(e => e.EntityDefinition)
+                .WithMany(ed => ed.Fields)
+                .HasForeignKey(e => e.EntityDefinitionId);
         });
     }
 }
