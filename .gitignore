@@ -1,0 +1,53 @@
+# .NET
+bin/
+obj/
+*.dll
+*.exe
+*.pdb
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.vs/
+.vs/
+
+# NuGet
+*.nupkg
+*.snupkg
+packages/
+.nuget/
+
+# Local config
+appsettings.local.json
+appsettings.Development.json
+.env
+.env.local
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build output
+dist/
+build/
+
+# Logs
+logs/
+*.log
+
+# Node (for frontend when added)
+node_modules/
+dist/
+.next/
+
+# Local documentation & planning (not part of application)
+Documentation/
+CLAUDE.md
+skills.md
