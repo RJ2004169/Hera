@@ -20,11 +20,14 @@ public class DataController : ControllerBase
 
     private Guid? GetUserId()
     {
-        var authHeader = Request.Headers.Authorization.ToString();
-        if (string.IsNullOrEmpty(authHeader) || !authHeader.StartsWith("Bearer "))
+        var authHeader = Request.Headers.Authorization.ToString().Trim();
+        if (string.IsNullOrEmpty(authHeader))
             return null;
 
-        var token = authHeader.Substring("Bearer ".Length);
+        var token = authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            ? authHeader.Substring("Bearer ".Length).Trim()
+            : authHeader;
+
         try
         {
             var decodedBytes = Convert.FromBase64String(token);
