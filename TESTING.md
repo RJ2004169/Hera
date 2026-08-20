@@ -273,6 +273,32 @@ model is grant-only — a rule exists or it does not, and there is no "denied" s
 of empty boxes would imply deny rules exist, which they deliberately do not. Tell me if that
 reads wrong to you.
 
+## Edge cases and hardening
+
+**auto-verified** — each of these was a real defect found by stress-testing the running
+system, and each now has a regression test. Re-check only if something looks wrong.
+
+Five of the six were silent: the response said success.
+
+- [ ] `PATCH` with `If-Match: <modified_at>` succeeds; a second writer holding the same
+      stale value gets **412** instead of quietly overwriting the first
+- [ ] Reads return `modified_at`, which is the value you send back in `If-Match`
+- [ ] A field name that does not exist (`frist_name`) → 400 naming it, rather than a
+      cheerful 201 that stored nothing
+- [ ] Posting a record you just loaded — including `id` and `modified_at` — still works,
+      because echoing system columns is not a typo
+- [ ] A null character in a text value → 400, not a 500 quoting a Postgres encoding error
+- [ ] A number too large for its column → 400
+- [ ] `?cursor=notbase64!!` → 400. A cursor whose anchor row was deleted still pages fine.
+- [ ] An invoice with **no** discount saves cleanly, even though `discount_pct` carries a
+      range rule — a rule constrains a value that exists, it does not make one mandatory
+- [ ] That same rule still rejects `discount_pct: 150`
+
+**Still open, and it needs you:** the frontend does **not** send `If-Match` yet, so two
+people editing the same record in the browser can still silently overwrite each other. The
+API supports the check; the UI has not adopted it. Worth doing before anyone relies on this
+for real data.
+
 ---
 
 ## Known gaps, deliberately not built yet
