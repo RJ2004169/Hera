@@ -82,22 +82,23 @@ public class TableGenerationService
 
         columns.AddRange(columnFields.Select(f => $"\"{f.FieldName}\" {GenerateColumnSQL(f)}"));
 
-        if (fields.Any(f => f.StorageMode == StorageMode.JsonbKey && f.FieldType != FieldType.Table))
-        {
-            columns.Add("\"custom_data\" jsonb DEFAULT '{}'::jsonb");
-        }
+        // Unconditional, not "only if a JSONB field exists today". Fields added later are
+        // JSONB-backed by design, and an entity is routinely created before it has any
+        // fields at all — so a table without this column would break the moment someone
+        // added one, with a column-does-not-exist error at write time.
+        columns.Add("\"custom_data\" jsonb NOT NULL DEFAULT '{}'::jsonb");
 
         var sql = new StringBuilder();
         sql.AppendLine($"CREATE TABLE IF NOT EXISTS \"{entity.TableName}\" (");
         sql.AppendLine("  " + string.Join(",\n  ", columns));
         sql.AppendLine(");");
 
-        if (fields.Any(f => f.InStandardFilter && f.StorageMode == StorageMode.JsonbKey))
-        {
-            sql.AppendLine(
-                $"CREATE INDEX IF NOT EXISTS \"idx_{entity.TableName}_custom_data\" " +
-                $"ON \"{entity.TableName}\" USING GIN (custom_data);");
-        }
+        // Always indexed, for the same reason the column is always present: which JSONB
+        // fields will be filtered on is not known when the table is built. The write cost of
+        // a GIN index is the price of not having to alter the table later.
+        sql.AppendLine(
+            $"CREATE INDEX IF NOT EXISTS \"idx_{entity.TableName}_custom_data\" " +
+            $"ON \"{entity.TableName}\" USING GIN (custom_data);");
 
         // Child rows are always fetched by parent, so this index is not optional.
         if (entity.IsTree || entity.IsChildTable)

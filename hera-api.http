@@ -167,3 +167,114 @@ Authorization: Bearer {{token}}
 ### The original stays cancelled as a record of what happened.
 POST {{baseUrl}}/api/v1/data/invoice/INVOICE_ID/transition/amend
 Authorization: Bearer {{token}}
+
+### =====================================
+### ADMIN — defining entities (Phase 7)
+### =====================================
+### Requires the Administer permission. Admin holds it across all entities, which is
+### also what allows creating new ones.
+
+# @name modules
+GET {{baseUrl}}/api/admin/modules
+Authorization: Bearer {{token}}
+
+###
+
+@moduleId = {{modules.response.body.modules[0].id}}
+
+### Define a new entity — creates its table, form layout, and lifecycle
+POST {{baseUrl}}/api/admin/entities
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "supplier",
+  "label": "Supplier",
+  "moduleId": "{{moduleId}}",
+  "isSubmittable": false
+}
+
+### Add a field. Always JSONB-backed, so no DDL runs.
+POST {{baseUrl}}/api/admin/entities/supplier/fields
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "fieldName": "company",
+  "label": "Company",
+  "fieldType": "Data",
+  "isRequired": true,
+  "inListView": true
+}
+
+### A field with a validation rule, checked when it is authored
+POST {{baseUrl}}/api/admin/entities/supplier/fields
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "fieldName": "rating",
+  "label": "Rating",
+  "fieldType": "Int",
+  "inListView": true,
+  "validationExpression": "rating >= 1 and rating <= 5"
+}
+
+### The entity is immediately usable
+POST {{baseUrl}}/api/v1/data/supplier
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "company": "Globex",
+  "rating": 4
+}
+
+### Rejected by the rule authored above
+POST {{baseUrl}}/api/v1/data/supplier
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "company": "Bad",
+  "rating": 9
+}
+
+### Rename a field / change its rules
+PATCH {{baseUrl}}/api/admin/entities/supplier/fields/rating
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "label": "Supplier Rating"
+}
+
+### Remove a field. Its data stays in custom_data rather than being destroyed.
+DELETE {{baseUrl}}/api/admin/entities/supplier/fields/rating
+Authorization: Bearer {{token}}
+
+### ---- Permissions ----
+
+# @name roles
+GET {{baseUrl}}/api/admin/roles
+Authorization: Bearer {{token}}
+
+### Grant. Takes effect immediately — the security version is bumped, which strands
+### every cached permission decision.
+POST {{baseUrl}}/api/admin/permissions
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "roleId": "{{roles.response.body.roles[0].id}}",
+  "entity": "supplier",
+  "permission": "Read"
+}
+
+### List grants
+GET {{baseUrl}}/api/admin/permissions
+Authorization: Bearer {{token}}
+
+### Revoke (also immediate)
+DELETE {{baseUrl}}/api/admin/permissions/PASTE_GRANT_ID
+Authorization: Bearer {{token}}

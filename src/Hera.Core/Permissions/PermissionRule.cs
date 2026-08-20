@@ -18,7 +18,17 @@ public enum PermissionType
     Cancel,
 
     /// <summary>Copy a cancelled document into a fresh draft.</summary>
-    Amend
+    Amend,
+
+    /// <summary>
+    /// Change what an entity *is* — its fields, layout, and rules — as opposed to changing
+    /// records within it. Held against a specific entity to administer that one, or against
+    /// all entities to create new ones.
+    ///
+    /// Deliberately separate from Write: someone who maintains invoices all day should not
+    /// thereby be able to redefine what an invoice is.
+    /// </summary>
+    Administer
 }
 
 /// <summary>

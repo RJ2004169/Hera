@@ -223,6 +223,30 @@ enforced, the state value moves but nothing about the record is actually protect
 lifecycle would be decoration. That is why the refused-edit checks above matter more than
 the happy path.
 
+## Admin / metadata write API (Phase 7 backend)
+
+**auto-verified.** No admin UI yet, so this is API-only for now.
+
+Everything below was previously reachable only by editing the seed script. Examples at the
+bottom of `hera-api.http`.
+
+- [ ] `POST /api/admin/entities` defines an entity and it is immediately usable — table,
+      form layout, and lifecycle all created
+- [ ] `POST .../fields` adds a field; the schema version bumps and the field appears on the
+      default form layout
+- [ ] The new entity accepts records, enforces a rule authored through the API, and is
+      filterable on its JSONB fields
+- [ ] As guest, every admin endpoint → 403
+- [ ] Granting a permission takes effect **immediately**, not after the five-minute
+      permission cache; revoking likewise
+- [ ] An entity or field name carrying SQL is rejected, since these become identifiers
+
+Two bugs this flow exposed, both now fixed and worth re-checking:
+- A field added after the layout existed never appeared on the form — present in the schema,
+  storing data, invisible.
+- `custom_data` was only created when an entity already had a JSONB field, so an entity
+  created empty then given fields failed at the first write.
+
 ---
 
 ## Known gaps, deliberately not built yet

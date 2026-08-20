@@ -36,7 +36,15 @@ builder.Services.AddSwaggerGen(options =>
         { bearerScheme, Array.Empty<string>() }
     });
 });
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+    {
+        // Accept and emit enums as their names. Numeric enum values in an API are a
+        // readability and versioning trap: "Data" survives a reordering of the enum,
+        // 0 does not.
+        options.JsonSerializerOptions.Converters.Add(
+            new System.Text.Json.Serialization.JsonStringEnumConverter());
+    });
 builder.Services.AddHeraAuth();
 builder.Services.AddScoped<TableGenerationService>();
 builder.Services.AddMemoryCache();
@@ -46,6 +54,7 @@ builder.Services.AddScoped<FormLayoutService>();
 builder.Services.AddScoped<ChildTableService>();
 builder.Services.AddScoped<RecordValidator>();
 builder.Services.AddScoped<WorkflowService>();
+builder.Services.AddScoped<MetadataService>();
 
 builder.Services.AddCors(options =>
 {
@@ -429,6 +438,8 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Submit },
             new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Cancel },
             new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Amend },
+            // Held across all entities, which is also what lets Admin define new ones.
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Administer },
         };
 
         // User: Read/Create/Write on contact only, no Delete/Submit
