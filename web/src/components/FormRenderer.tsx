@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useEntitySchema, useFormLayout } from "../schema/useEntitySchema";
 import { isVisible, validateAll, validateField } from "../schema/validate";
 import { FieldInput } from "./FieldInput";
 import { ChildTableGrid } from "./ChildTableGrid";
+import { WorkflowBar } from "./WorkflowBar";
 import { api } from "../api/client";
-import type { RecordData } from "../schema/types";
+import type { RecordData, TransitionsResponse } from "../schema/types";
 
 interface FormRendererProps {
   entity: string;
@@ -23,6 +24,8 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
   const [recordLoading, setRecordLoading] = useState(!!recordId);
   const [saving, setSaving] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Null until the workflow bar reports in; an entity without a lifecycle stays editable.
+  const [locked, setLocked] = useState(false);
 
   const isEditMode = !!recordId;
 
@@ -49,6 +52,10 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
 
   const activeSchema = schema;
   const fieldsByName = Object.fromEntries(activeSchema.fields.map((f) => [f.fieldname, f]));
+
+  const handleWorkflowState = useCallback((info: TransitionsResponse) => {
+    setLocked(!info.editable);
+  }, []);
 
   function handleChange(fieldname: string, value: unknown) {
     setValues((prev) => ({ ...prev, [fieldname]: value }));
@@ -124,6 +131,22 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
         {isEditMode ? "Edit" : "New"} {activeSchema.label}
       </h2>
 
+      {isEditMode && recordId && (
+        <WorkflowBar
+          entity={entity}
+          recordId={recordId}
+          onStateChange={handleWorkflowState}
+          onAmended={(newId) => navigate(`/${entity}/${newId}`)}
+        />
+      )}
+
+      {locked && (
+        <div className="form-locked">
+          This record is no longer a draft, so it cannot be edited. Cancel it and amend to
+          make a correction.
+        </div>
+      )}
+
       {errorCount > 0 && (
         <div className="validation-errors" role="alert">
           Please correct {errorCount} field{errorCount > 1 ? "s" : ""} below.
@@ -161,7 +184,7 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
                     <ChildTableGrid
                       field={field}
                       rows={asRows(values[sf.fieldname])}
-                      disabled={readOnly}
+                      disabled={readOnly || locked}
                       onChange={(rows) => handleChange(sf.fieldname, rows)}
                     />
                   </div>
@@ -180,7 +203,7 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
                     {field.required && <span className="required">*</span>}
                   </label>
                   <FieldInput
-                    field={{ ...field, readOnly }}
+                    field={{ ...field, readOnly: readOnly || locked }}
                     value={values[sf.fieldname]}
                     onChange={(v) => handleChange(sf.fieldname, v)}
                   />
@@ -193,11 +216,13 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
       ))}
 
       <div className="form-actions">
-        <button type="submit" disabled={saving}>
-          {saving ? "Saving…" : "Save"}
-        </button>
+        {!locked && (
+          <button type="submit" disabled={saving}>
+            {saving ? "Saving…" : "Save"}
+          </button>
+        )}
         <button type="button" onClick={() => navigate(`/${entity}`)}>
-          Cancel
+          {locked ? "Back" : "Cancel"}
         </button>
       </div>
     </form>

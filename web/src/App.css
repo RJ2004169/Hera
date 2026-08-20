@@ -498,3 +498,85 @@ textarea::placeholder {
 .child-grid-add:hover {
   background: #eff4ff;
 }
+
+/* Workflow */
+.workflow-bar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.9rem;
+  margin-bottom: 1rem;
+  background: #f8fafc;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.workflow-state {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  border: 1px solid;
+}
+
+.workflow-state.state-draft {
+  color: #92400e;
+  background: #fffbeb;
+  border-color: #fcd34d;
+}
+
+.workflow-state.state-submitted {
+  color: #065f46;
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+}
+
+.workflow-state.state-cancelled {
+  color: #7f1d1d;
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+}
+
+.workflow-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.workflow-actions button {
+  padding: 0.4rem 0.9rem;
+  background: var(--surface);
+  color: var(--primary);
+  border: 1px solid var(--primary);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+
+.workflow-actions button:hover:not(:disabled) {
+  background: #eff4ff;
+}
+
+.workflow-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.workflow-error {
+  flex-basis: 100%;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
+.form-locked {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  padding: 0.7rem 1rem;
+  border-radius: 4px;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+}

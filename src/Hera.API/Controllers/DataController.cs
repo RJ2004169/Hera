@@ -22,17 +22,46 @@ public class DataController : ControllerBase
     private readonly IPermissionService _permissionService;
     private readonly ChildTableService _childTables;
     private readonly RecordValidator _validator;
+    private readonly WorkflowService _workflow;
 
     public DataController(
         HeraDbContext context,
         IPermissionService permissionService,
         ChildTableService childTables,
-        RecordValidator validator)
+        RecordValidator validator,
+        WorkflowService workflow)
     {
         _context = context;
         _permissionService = permissionService;
         _childTables = childTables;
         _validator = validator;
+        _workflow = workflow;
+    }
+
+    /// <summary>
+    /// Blocks edits to a record whose state has closed it for changes.
+    ///
+    /// This is what makes a submittable document mean anything: once submitted it stops
+    /// being a working draft and becomes a record of something that happened. Without this,
+    /// the state value moves but nothing about the record is actually protected.
+    /// </summary>
+    private async Task<IActionResult?> RejectIfLockedAsync(EntityDefinition entityDef, Guid id)
+    {
+        if (!entityDef.IsSubmittable) return null;
+
+        var state = await _workflow.GetCurrentStateAsync(entityDef, id);
+        if (state == null) return null; // Missing record; the write itself reports it.
+
+        if (await _workflow.AllowsEditAsync(entityDef, state))
+        {
+            return null;
+        }
+
+        return StatusCode(409, new
+        {
+            error = $"This record is {state} and cannot be changed. " +
+                    "Cancel it and amend to make a correction."
+        });
     }
 
     private IActionResult ValidationFailed(List<ValidationError> errors) =>
@@ -281,7 +310,10 @@ public class DataController : ControllerBase
             // Execute query
             var (sql, parameters) = queryBuilder.BuildSelectQuery();
             var connection = _context.Database.GetDbConnection();
-            await connection.OpenAsync();
+            if (connection.State != System.Data.ConnectionState.Open)
+            {
+                await connection.OpenAsync();
+            }
 
             using (var command = connection.CreateCommand())
             {
@@ -390,7 +422,10 @@ public class DataController : ControllerBase
             var (sql, parameters) = queryBuilder.BuildSelectByIdQuery(id);
 
             var connection = _context.Database.GetDbConnection();
-            await connection.OpenAsync();
+            if (connection.State != System.Data.ConnectionState.Open)
+            {
+                await connection.OpenAsync();
+            }
 
             using (var command = connection.CreateCommand())
             {
@@ -559,6 +594,9 @@ public class DataController : ControllerBase
                 return rejected;
             }
 
+            var locked = await RejectIfLockedAsync(entityDef, id);
+            if (locked != null) return locked;
+
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
             var (rowPredicate, _) = _permissionService.BuildRowPredicate(
                 access, PermissionType.Write, userId.Value, entityDef.Fields, queryBuilder.Parameters);
@@ -638,6 +676,9 @@ public class DataController : ControllerBase
                 return DenyAccess();
             }
 
+            var locked = await RejectIfLockedAsync(entityDef, id);
+            if (locked != null) return locked;
+
             var deleteFields = await _context.FieldDefinitions
                 .Where(f => f.EntityDefinitionId == entityDef.Id)
                 .ToListAsync();
@@ -650,7 +691,10 @@ public class DataController : ControllerBase
             var (sql, parameters) = queryBuilder.BuildDeleteQuery(id);
 
             var connection = _context.Database.GetDbConnection();
-            await connection.OpenAsync();
+            if (connection.State != System.Data.ConnectionState.Open)
+            {
+                await connection.OpenAsync();
+            }
 
             using (var command = connection.CreateCommand())
             {
@@ -697,5 +741,155 @@ public class DataController : ControllerBase
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// POST /api/v1/data/{entity}/{id}/transition/{transitionName}
+    ///
+    /// Moves a record through its lifecycle. Deliberately not a PATCH of workflow_state:
+    /// a transition is a distinct operation with its own permission, its own legality rules
+    /// about where it may be performed from, and — for amend — a different outcome entirely.
+    /// Letting callers write the state column directly would bypass all of that.
+    /// </summary>
+    [HttpPost("{id}/transition/{transitionName}")]
+    public async Task<IActionResult> Transition(string entity, Guid id, string transitionName)
+    {
+        try
+        {
+            var userId = GetUserId();
+            if (userId == null)
+                return Unauthorized(new { error = "User ID not found in token" });
+
+            var entityDef = await _context.EntityDefinitions
+                .Include(e => e.Fields)
+                .FirstOrDefaultAsync(e => e.Name == entity);
+
+            if (entityDef == null)
+            {
+                return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            var access = await _permissionService.GetAccessAsync(userId.Value, entity);
+
+            // Reading is the baseline: you cannot act on a record you cannot see.
+            if (!access.Allows(PermissionType.Read))
+            {
+                return DenyAccess();
+            }
+
+            if (!entityDef.IsSubmittable)
+            {
+                return BadRequest(new { error = $"'{entity}' has no workflow." });
+            }
+
+            var currentState = await _workflow.GetCurrentStateAsync(entityDef, id);
+            if (currentState == null)
+            {
+                return NotFound(new { error = "Record not found" });
+            }
+
+            var transition = await _workflow.FindTransitionAsync(entityDef.Id, currentState, transitionName);
+            if (transition == null)
+            {
+                var available = await _workflow.GetAvailableTransitionsAsync(entityDef.Id, currentState);
+                return BadRequest(new
+                {
+                    error = $"'{transitionName}' is not possible from {currentState}.",
+                    available = available.Select(t => t.Action)
+                });
+            }
+
+            // Each transition names the permission it needs, so submitting and cancelling
+            // stay separately grantable.
+            if (!access.Allows(transition.RequiredPermission))
+            {
+                return DenyAccess();
+            }
+
+            await using var dbTransaction = await _context.Database.BeginTransactionAsync();
+
+            var result = await _workflow.ExecuteAsync(
+                entityDef, entityDef.Fields.ToList(), id, transition);
+
+            if (!result.Success)
+            {
+                await dbTransaction.RollbackAsync();
+                return BadRequest(new { error = result.Error });
+            }
+
+            await dbTransaction.CommitAsync();
+
+            return result.NewRecordId is Guid newId
+                ? Created($"/api/v1/data/{entity}/{newId}", new
+                {
+                    id = newId,
+                    amendedFrom = id,
+                    state = WorkflowService.DraftState
+                })
+                : Ok(new { id, state = result.NewState });
+        }
+        catch (ExpressionCompilationException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// GET /api/v1/data/{entity}/{id}/transitions
+    ///
+    /// What this user could do to this record right now. The form uses it to decide which
+    /// buttons to show, rather than guessing at the lifecycle client-side.
+    /// </summary>
+    [HttpGet("{id}/transitions")]
+    public async Task<IActionResult> GetTransitions(string entity, Guid id)
+    {
+        var userId = GetUserId();
+        if (userId == null)
+            return Unauthorized(new { error = "User ID not found in token" });
+
+        var entityDef = await _context.EntityDefinitions
+            .FirstOrDefaultAsync(e => e.Name == entity);
+
+        if (entityDef == null)
+        {
+            return NotFound(new { error = $"Entity '{entity}' not found" });
+        }
+
+        var access = await _permissionService.GetAccessAsync(userId.Value, entity);
+        if (!access.Allows(PermissionType.Read))
+        {
+            return DenyAccess();
+        }
+
+        if (!entityDef.IsSubmittable)
+        {
+            return Ok(new { state = (string?)null, editable = true, transitions = Array.Empty<object>() });
+        }
+
+        var currentState = await _workflow.GetCurrentStateAsync(entityDef, id);
+        if (currentState == null)
+        {
+            return NotFound(new { error = "Record not found" });
+        }
+
+        var available = await _workflow.GetAvailableTransitionsAsync(entityDef.Id, currentState);
+
+        return Ok(new
+        {
+            state = currentState,
+            editable = await _workflow.AllowsEditAsync(entityDef, currentState),
+            transitions = available
+                .Where(t => access.Allows(t.RequiredPermission))
+                .Select(t => new
+                {
+                    action = t.Action,
+                    to = t.ToState?.Name,
+                    createsAmendment = t.CreatesAmendment
+                })
+        });
     }
 }

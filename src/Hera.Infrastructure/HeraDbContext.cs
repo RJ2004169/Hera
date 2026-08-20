@@ -25,6 +25,10 @@ public class HeraDbContext : DbContext
     public DbSet<PermissionRule> PermissionRules => Set<PermissionRule>();
     public DbSet<SecurityVersion> SecurityVersions => Set<SecurityVersion>();
 
+    // Workflow
+    public DbSet<WorkflowState> WorkflowStates => Set<WorkflowState>();
+    public DbSet<WorkflowTransition> WorkflowTransitions => Set<WorkflowTransition>();
+
     // Form Layout
     public DbSet<FormLayout> FormLayouts => Set<FormLayout>();
     public DbSet<FormSection> FormSections => Set<FormSection>();
@@ -38,6 +42,7 @@ public class HeraDbContext : DbContext
         ConfigureMetadata(modelBuilder);
         ConfigurePermissions(modelBuilder);
         ConfigureFormLayout(modelBuilder);
+        ConfigureWorkflow(modelBuilder);
     }
 
     private static void ConfigureAuth(ModelBuilder modelBuilder)
@@ -149,6 +154,41 @@ public class HeraDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Version).IsConcurrencyToken();
             entity.Property(e => e.ModifiedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+    }
+
+    private static void ConfigureWorkflow(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<WorkflowState>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.EntityDefinitionId, e.Name }).IsUnique();
+            entity.Property(e => e.Name).IsRequired().HasMaxLength(50);
+            entity.HasOne(e => e.EntityDefinition)
+                .WithMany()
+                .HasForeignKey(e => e.EntityDefinitionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<WorkflowTransition>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.EntityDefinitionId, e.Action, e.FromStateId }).IsUnique();
+            entity.Property(e => e.Action).IsRequired().HasMaxLength(50);
+            entity.HasOne(e => e.EntityDefinition)
+                .WithMany()
+                .HasForeignKey(e => e.EntityDefinitionId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.FromState)
+                .WithMany()
+                .HasForeignKey(e => e.FromStateId)
+                // Cascading from both the entity and the state would give Postgres two
+                // delete paths to the same row; the entity cascade already covers cleanup.
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(e => e.ToState)
+                .WithMany()
+                .HasForeignKey(e => e.ToStateId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 

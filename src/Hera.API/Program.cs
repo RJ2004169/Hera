@@ -45,6 +45,7 @@ builder.Services.AddScoped<IPermissionService, PermissionService>();
 builder.Services.AddScoped<FormLayoutService>();
 builder.Services.AddScoped<ChildTableService>();
 builder.Services.AddScoped<RecordValidator>();
+builder.Services.AddScoped<WorkflowService>();
 
 builder.Services.AddCors(options =>
 {
@@ -64,8 +65,9 @@ using (var scope = app.Services.CreateScope())
     var dbContext = scope.ServiceProvider.GetRequiredService<HeraDbContext>();
     var tableGenService = scope.ServiceProvider.GetRequiredService<TableGenerationService>();
     var formLayoutService = scope.ServiceProvider.GetRequiredService<FormLayoutService>();
+    var workflowService = scope.ServiceProvider.GetRequiredService<WorkflowService>();
     await dbContext.Database.MigrateAsync();
-    await SeedInitialData(dbContext, tableGenService, formLayoutService);
+    await SeedInitialData(dbContext, tableGenService, formLayoutService, workflowService);
 }
 
 // Configure the HTTP request pipeline
@@ -94,7 +96,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }))
 app.Run();
 
 // Seed function
-async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGenService, FormLayoutService formLayoutService)
+async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGenService, FormLayoutService formLayoutService, WorkflowService workflowService)
 {
     // Create roles if they don't exist (individually, not as a group)
     var adminRoleExists = await context.Roles.AnyAsync(r => r.Name == "Admin");
@@ -408,6 +410,7 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
     await context.SaveChangesAsync();
     await tableGenService.CreateTableAsync(invoiceEntity);
     await formLayoutService.CreateDefaultLayoutAsync(invoiceEntity);
+    await workflowService.CreateDefaultWorkflowAsync(invoiceEntity);
 
     // Seed permissions (if not already done)
     var permissionsExist = await context.PermissionRules.AnyAsync();
@@ -424,6 +427,8 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Create },
             new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Delete },
             new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Submit },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Cancel },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Amend },
         };
 
         // User: Read/Create/Write on contact only, no Delete/Submit
@@ -435,6 +440,9 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = invoiceEntity.Id, PermissionType = PermissionType.Read },
             new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = invoiceEntity.Id, PermissionType = PermissionType.Write },
             new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = invoiceEntity.Id, PermissionType = PermissionType.Create },
+            // Submit but not Cancel: raising a document and withdrawing one are different
+            // authorities, which is the reason they are separate permissions.
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = invoiceEntity.Id, PermissionType = PermissionType.Submit },
         };
 
         // Guest: read-only, and deliberately narrowed on both axes so the field-level and

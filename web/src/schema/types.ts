@@ -107,3 +107,20 @@ export interface ListResponse {
   nextCursor: string | null;
   records: RecordData[];
 }
+
+/** A move available from a record's current state. */
+export interface AvailableTransition {
+  action: string;
+  to: string | null;
+  createsAmendment: boolean;
+}
+
+/**
+ * A record's lifecycle position. `state` is null for an entity with no workflow, in which
+ * case `editable` is always true.
+ */
+export interface TransitionsResponse {
+  state: string | null;
+  editable: boolean;
+  transitions: AvailableTransition[];
+}

@@ -58,6 +58,10 @@ public class TableGenerationService
         if (entity.IsSubmittable)
         {
             columns.Add("\"workflow_state\" varchar(50) DEFAULT 'Draft'");
+
+            // Amending a cancelled document creates a replacement rather than reopening it,
+            // so the new record points back at what it supersedes.
+            columns.Add("\"amended_from\" uuid");
         }
 
         // Both shapes need a parent pointer and an ordinal, but they mean different things:

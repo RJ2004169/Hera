@@ -193,6 +193,36 @@ Frontend, unverified:
 - [ ] Clearing Discount % hides Discount Reason again, and any value typed into it is not
       saved
 
+## Workflow (Phase 6)
+
+**auto-verified** on the API. **Frontend needs eyes.**
+
+Invoice is submittable, so it carries Draft → Submitted → Cancelled, with amend producing a
+new draft. The User role has Submit but deliberately *not* Cancel, so the split between the
+two is visible. Examples at the bottom of `hera-api.http`.
+
+API, already confirmed:
+- [ ] A new invoice is Draft and editable, with `submit` the only move available
+- [ ] After submit, editing returns **409**, not a silent no-op
+- [ ] After submit, deleting also returns 409
+- [ ] Submitting twice → 400, listing what *is* possible from here
+- [ ] The value really is unchanged after a refused edit
+- [ ] As `user@hera.local`, cancel → 403, and their transition list is empty
+- [ ] As admin, cancel works
+- [ ] Amend returns a **new** id, carrying the fields and the line items
+- [ ] The original stays Cancelled and non-editable; the amendment is a fresh editable Draft
+
+Frontend, unverified:
+- [ ] Opening a saved invoice shows a state badge and the available action buttons
+- [ ] After Submit the form goes read-only with an explanatory banner, and Save disappears
+- [ ] Amend navigates to the new draft
+- [ ] Logging in as `user@hera.local` shows Submit but no Cancel button
+
+**The point of all this** is that a submitted document stops being editable. Without that
+enforced, the state value moves but nothing about the record is actually protected — the
+lifecycle would be decoration. That is why the refused-edit checks above matter more than
+the happy path.
+
 ---
 
 ## Known gaps, deliberately not built yet
@@ -205,7 +235,8 @@ Not bugs — scope I have not reached. Listed so nothing gets mistaken for broke
 - Child rows inherit their parent's permissions; they have no rules of their own
 - The Jint script tier for logic beyond the simple grammar is deliberately not built.
   See PLAN_REVISIONS.md.
-- Workflow (Draft/Submitted/Cancelled) is unbuilt — Phase 6
+- Elsa Workflows for multi-step approval routing is not integrated. The built-in state
+  machine covers the documented lifecycle; see PLAN_REVISIONS.md.
 - Admin UI for defining entities is unbuilt — Phase 7
 - No refresh tokens: access tokens last 60 minutes and then you log in again
 - `/auth/login` issues tokens directly instead of going through OpenIddict, so there are

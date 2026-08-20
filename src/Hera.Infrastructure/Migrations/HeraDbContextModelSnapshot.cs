@@ -378,6 +378,78 @@ namespace Hera.Infrastructure.Migrations
                     b.ToTable("Modules");
                 });
 
+            modelBuilder.Entity("Hera.Core.Metadata.WorkflowState", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AllowsEdit")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("EntityDefinitionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsFinal")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsInitial")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EntityDefinitionId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("WorkflowStates");
+                });
+
+            modelBuilder.Entity("Hera.Core.Metadata.WorkflowTransition", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<bool>("CreatesAmendment")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("EntityDefinitionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FromStateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("RequiredPermission")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ToStateId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FromStateId");
+
+                    b.HasIndex("ToStateId");
+
+                    b.HasIndex("EntityDefinitionId", "Action", "FromStateId")
+                        .IsUnique();
+
+                    b.ToTable("WorkflowTransitions");
+                });
+
             modelBuilder.Entity("Hera.Core.Permissions.PermissionRule", b =>
                 {
                     b.Property<Guid>("Id")
@@ -520,6 +592,43 @@ namespace Hera.Infrastructure.Migrations
                     b.Navigation("FieldDefinition");
 
                     b.Navigation("FormSection");
+                });
+
+            modelBuilder.Entity("Hera.Core.Metadata.WorkflowState", b =>
+                {
+                    b.HasOne("Hera.Core.Metadata.EntityDefinition", "EntityDefinition")
+                        .WithMany()
+                        .HasForeignKey("EntityDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("EntityDefinition");
+                });
+
+            modelBuilder.Entity("Hera.Core.Metadata.WorkflowTransition", b =>
+                {
+                    b.HasOne("Hera.Core.Metadata.EntityDefinition", "EntityDefinition")
+                        .WithMany()
+                        .HasForeignKey("EntityDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Hera.Core.Metadata.WorkflowState", "FromState")
+                        .WithMany()
+                        .HasForeignKey("FromStateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Hera.Core.Metadata.WorkflowState", "ToState")
+                        .WithMany()
+                        .HasForeignKey("ToStateId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("EntityDefinition");
+
+                    b.Navigation("FromState");
+
+                    b.Navigation("ToState");
                 });
 
             modelBuilder.Entity("Hera.Core.Permissions.PermissionRule", b =>

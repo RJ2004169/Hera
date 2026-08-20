@@ -135,3 +135,35 @@ Authorization: Bearer {{token}}
 ### Rejected: unknown field returns 400 rather than being interpolated into SQL
 GET {{baseUrl}}/api/v1/data/contact?filter=nope=='x'
 Authorization: Bearer {{token}}
+
+### =====================================
+### WORKFLOW (Phase 6)
+### =====================================
+### Invoice is submittable: Draft -> Submitted -> Cancelled, then amend to a new Draft.
+### Replace INVOICE_ID below with an id from the invoice list.
+
+### What can I do to this record right now?
+GET {{baseUrl}}/api/v1/data/invoice/INVOICE_ID/transitions
+Authorization: Bearer {{token}}
+
+### Submit (needs the Submit permission)
+POST {{baseUrl}}/api/v1/data/invoice/INVOICE_ID/transition/submit
+Authorization: Bearer {{token}}
+
+### Editing a submitted document is refused with 409
+PATCH {{baseUrl}}/api/v1/data/invoice/INVOICE_ID
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "total": 999.00
+}
+
+### Cancel (needs Cancel, which the User role deliberately lacks)
+POST {{baseUrl}}/api/v1/data/invoice/INVOICE_ID/transition/cancel
+Authorization: Bearer {{token}}
+
+### Amend — creates a NEW draft copying this one, including line items.
+### The original stays cancelled as a record of what happened.
+POST {{baseUrl}}/api/v1/data/invoice/INVOICE_ID/transition/amend
+Authorization: Bearer {{token}}

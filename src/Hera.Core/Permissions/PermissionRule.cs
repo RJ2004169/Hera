@@ -9,7 +9,16 @@ public enum PermissionType
     Write,
     Create,
     Delete,
-    Submit
+
+    /// <summary>Move a draft into its submitted state.</summary>
+    Submit,
+
+    /// <summary>Withdraw a submitted document. Separate from Submit because approving
+    /// something and revoking it are different authorities.</summary>
+    Cancel,
+
+    /// <summary>Copy a cancelled document into a fresh draft.</summary>
+    Amend
 }
 
 /// <summary>

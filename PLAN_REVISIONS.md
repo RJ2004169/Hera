@@ -65,6 +65,49 @@ requirement will also say what the sandbox has to defend against.
 
 ---
 
+## Phase 6: no Elsa yet
+
+**Plan said:** "initial Elsa Workflows integration for the cases that need real multi-step
+approval routing rather than a fixed three-state lifecycle."
+
+**Changed to:** build the state machine; leave Elsa until a routing requirement exists.
+
+Same reasoning as Jint. Nothing currently needs multi-step approval, and "initial
+integration" without a driving requirement means designing against imagined needs — which
+is how you end up with an abstraction that fits nothing in particular and a dependency you
+cannot remove. When a real approval flow turns up, it will say what the integration has to
+do.
+
+The states are metadata, not a hardcoded enum, so an entity can already carry a lifecycle
+other than the default three. That is the extension point Elsa would eventually plug into.
+
+## Phase 6: the state machine is only worth having if it locks records
+
+The plan describes states, transitions, and endpoints, but not the thing that gives them
+meaning: **a submitted document must stop being editable.** Without that, the state value
+moves and nothing about the record is protected — a lifecycle that is pure decoration.
+
+So `AllowsEdit` lives on the state, and PATCH and DELETE both consult it, returning 409 with
+an explanation rather than failing silently. It is the single most important behaviour in
+the phase and it is worth being explicit that it was not in the written plan.
+
+Two related decisions the plan left open:
+
+- **Amend creates a new record.** A cancelled document is a record that something was
+  withdrawn; reopening it in place would erase that. The replacement is a new draft carrying
+  `amended_from`, so the chain stays visible. Child rows are copied; unique fields are not,
+  since two records cannot both hold the same unique value.
+- **Cancel and Amend are their own permissions**, not folded under Submit. Raising a
+  document and withdrawing one are different authorities. The seeded User role has Submit
+  but not Cancel to keep that distinction exercised.
+
+Transitions are a separate endpoint rather than a PATCH of `workflow_state`, because a
+transition has its own permission, its own legality rules about where it may start from, and
+— for amend — a different outcome entirely. Letting callers write the column directly would
+bypass all three.
+
+---
+
 ## Structural lessons for the phases ahead
 
 ### Introduce a hard entity earlier than Phase 8
