@@ -278,3 +278,34 @@ Authorization: Bearer {{token}}
 ### Revoke (also immediate)
 DELETE {{baseUrl}}/api/admin/permissions/PASTE_GRANT_ID
 Authorization: Bearer {{token}}
+
+### =====================================
+### CONCURRENCY
+### =====================================
+### Record updates require If-Match carrying the modified_at you read. Without it the
+### update is refused, so a concurrent change can never be overwritten unnoticed.
+
+# @name loadContact
+GET {{baseUrl}}/api/v1/data/contact/REPLACE_WITH_ID
+Authorization: Bearer {{token}}
+
+### Update using the version just loaded
+PATCH {{baseUrl}}/api/v1/data/contact/REPLACE_WITH_ID
+Authorization: Bearer {{token}}
+Content-Type: application/json
+If-Match: {{loadContact.response.body.record.modified_at}}
+
+{
+  "first_name": "Updated"
+}
+
+### Run the same request twice: the second is 412, because the version it holds is now stale.
+
+### Omitting the header entirely returns 428.
+PATCH {{baseUrl}}/api/v1/data/contact/REPLACE_WITH_ID
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "first_name": "NoHeader"
+}

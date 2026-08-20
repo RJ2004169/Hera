@@ -138,4 +138,20 @@ public class EdgeCaseTests
 
         Assert.NotNull(ast);
     }
+
+    [Fact]
+    public void Concurrency_and_permission_predicates_both_apply_to_an_update()
+    {
+        // They combine rather than replace each other: a caller must both be allowed to
+        // touch the row and be holding the version they read.
+        var version = new DateTime(2026, 8, 20, 12, 0, 0, DateTimeKind.Utc);
+
+        var (sql, _) = new QueryBuilder(Contact, Fields())
+            .PermissionPredicate("(\"owner\" = @perm0_0)")
+            .ExpectUnchangedSince(version)
+            .BuildUpdateQuery(Guid.NewGuid(), new Dictionary<string, object> { ["first_name"] = "A" });
+
+        Assert.Contains("owner", sql);
+        Assert.Contains("expected_modified_at", sql);
+    }
 }

@@ -20,7 +20,15 @@ class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+interface RequestOptions extends RequestInit {
+  /**
+   * The `modified_at` of the record as it was read. Sent as If-Match so the server can
+   * refuse the write if someone else changed the record in the meantime.
+   */
+  ifMatch?: string | null;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -28,6 +36,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   };
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  if (options.ifMatch) {
+    headers["If-Match"] = options.ifMatch;
   }
 
   const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
@@ -53,8 +65,9 @@ export const api = {
   get: <T>(path: string) => request<T>(path, { method: "GET" }),
   post: <T>(path: string, body: unknown) =>
     request<T>(path, { method: "POST", body: JSON.stringify(body) }),
-  patch: <T>(path: string, body: unknown) =>
-    request<T>(path, { method: "PATCH", body: JSON.stringify(body) }),
+  // Updates require the record version that was read; the server rejects a PATCH without it.
+  patch: <T>(path: string, body: unknown, ifMatch?: string | null) =>
+    request<T>(path, { method: "PATCH", body: JSON.stringify(body), ifMatch }),
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 };
 

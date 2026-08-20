@@ -294,10 +294,14 @@ Five of the six were silent: the response said success.
       range rule — a rule constrains a value that exists, it does not make one mandatory
 - [ ] That same rule still rejects `discount_pct: 150`
 
-**Still open, and it needs you:** the frontend does **not** send `If-Match` yet, so two
-people editing the same record in the browser can still silently overwrite each other. The
-API supports the check; the UI has not adopted it. Worth doing before anyone relies on this
-for real data.
+`If-Match` is now **required** on record updates, so the safe path is the default rather
+than something a caller has to remember:
+- [ ] A `PATCH` with no `If-Match` → **428**, naming what is missing
+- [ ] The frontend sends it automatically, so editing through the UI is unaffected
+- [ ] Admin metadata edits (`/api/admin/...`) do not need it — they are not record writes
+
+**Worth trying by hand:** open the same record in two browser tabs, save in one, then save in
+the other. The second should be refused rather than quietly discarding the first edit.
 
 ---
 

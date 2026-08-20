@@ -26,6 +26,9 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   // Null until the workflow bar reports in; an entity without a lifecycle stays editable.
   const [locked, setLocked] = useState(false);
+  // The record version as loaded. Sent back on save so a concurrent edit is refused rather
+  // than silently overwritten.
+  const [loadedVersion, setLoadedVersion] = useState<string | null>(null);
 
   const isEditMode = !!recordId;
 
@@ -34,7 +37,12 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
     setRecordLoading(true);
     api
       .get<{ entity: string; record: RecordData }>(`/api/v1/data/${entity}/${recordId}`)
-      .then((res) => setValues(res.record))
+      .then((res) => {
+        setValues(res.record);
+        setLoadedVersion(
+          typeof res.record.modified_at === "string" ? res.record.modified_at : null
+        );
+      })
       .finally(() => setRecordLoading(false));
   }, [entity, recordId]);
 
@@ -111,13 +119,15 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
       }
 
       if (isEditMode) {
-        await api.patch(`/api/v1/data/${entity}/${recordId}`, payload);
+        await api.patch(`/api/v1/data/${entity}/${recordId}`, payload, loadedVersion);
       } else {
         await api.post(`/api/v1/data/${entity}`, payload);
       }
       navigate(`/${entity}`);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Save failed");
+      setSubmitError(
+        err instanceof Error ? err.message : "Save failed"
+      );
     } finally {
       setSaving(false);
     }

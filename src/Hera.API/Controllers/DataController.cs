@@ -679,10 +679,22 @@ public class DataController : ControllerBase
                 });
             }
 
-            // If-Match carries the modified_at the caller last read. Sending it turns a
-            // silent lost update into a reported conflict; omitting it keeps the old
-            // last-write-wins behaviour for callers that have not adopted it.
+            // If-Match carries the modified_at the caller last read, and is required.
+            //
+            // Making it optional would leave the unsafe path as the default: any caller that
+            // forgets silently overwrites whatever changed underneath it, with nothing in
+            // the response to suggest anything was lost. Refusing the request is the only
+            // version of this that fails loudly.
             var expectedVersion = ParseIfMatch();
+            if (expectedVersion == null)
+            {
+                return StatusCode(428, new
+                {
+                    error = "This update needs an If-Match header carrying the modified_at " +
+                            "value you read, so a concurrent change cannot be overwritten " +
+                            "unnoticed."
+                });
+            }
 
             var (sql, parameters) = queryBuilder
                 .ExpectUnchangedSince(expectedVersion)
@@ -698,7 +710,7 @@ public class DataController : ControllerBase
                 // Nothing matched. Distinguish "someone else changed it" from "it is not
                 // there" — but only when the caller asked for the check, and only for a
                 // record they can already see, so this cannot be used to probe.
-                if (expectedVersion.HasValue && await RecordExistsAsync(entityDef, id))
+                if (await RecordExistsAsync(entityDef, id))
                 {
                     return StatusCode(412, new
                     {

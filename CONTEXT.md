@@ -82,6 +82,10 @@ row rules compile to SQL WHERE so filtering happens in the database.
 than decorative. `AllowsEdit` lives on the workflow state, and both PATCH and DELETE consult
 it.
 
+**Concurrent edits are refused, not merged.** Record updates require `If-Match` carrying the
+`modified_at` that was read; a stale one gets 412. Required rather than optional, because an
+optional safety check leaves the unsafe path as the default.
+
 **Silence is the enemy.** Most defects found in this codebase were not crashes — they were
 operations that reported success and did nothing: a filter parsed then discarded, a field
 name silently dropped, a concurrent write silently overwritten. Anything that cannot do what
@@ -108,9 +112,6 @@ was asked should say so.
 ## What is missing
 
 **Blocking a real deployment:**
-- The frontend does not send `If-Match`, so two people editing the same record in the browser
-  can still overwrite each other silently. The API supports the check — the UI has not
-  adopted it. This is the highest-value small fix outstanding.
 - `Jwt:SigningKey` must be set via `HERA_JWT_SIGNINGKEY`. The API refuses to start outside
   Development without one, which is intended.
 - No refresh tokens; sessions last 60 minutes.
