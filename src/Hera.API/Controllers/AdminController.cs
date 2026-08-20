@@ -144,7 +144,8 @@ public class AdminController : ControllerBase
         string? Options = null,
         string? ValidationExpression = null,
         string? DependsOn = null,
-        FieldFormat Format = FieldFormat.None);
+        FieldFormat Format = FieldFormat.None,
+        bool IsUnique = false);
 
     /// <summary>
     /// POST /api/admin/entities/{entity}/fields
@@ -165,7 +166,7 @@ public class AdminController : ControllerBase
         var result = await _metadata.AddFieldAsync(
             entityDef, request.FieldName, request.Label, request.FieldType,
             request.IsRequired, request.InListView, request.Options,
-            request.ValidationExpression, request.DependsOn, request.Format);
+            request.ValidationExpression, request.DependsOn, request.Format, request.IsUnique);
 
         return result.Success
             ? Ok(result.Value)

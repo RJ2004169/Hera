@@ -24,6 +24,7 @@ public class DataController : ControllerBase
     private readonly RecordValidator _validator;
     private readonly WorkflowService _workflow;
     private readonly TreeService _tree;
+    private readonly Hera.Infrastructure.Modules.GlPostingService _glPosting;
 
     public DataController(
         HeraDbContext context,
@@ -31,7 +32,8 @@ public class DataController : ControllerBase
         ChildTableService childTables,
         RecordValidator validator,
         WorkflowService workflow,
-        TreeService tree)
+        TreeService tree,
+        Hera.Infrastructure.Modules.GlPostingService glPosting)
     {
         _context = context;
         _permissionService = permissionService;
@@ -39,6 +41,7 @@ public class DataController : ControllerBase
         _validator = validator;
         _workflow = workflow;
         _tree = tree;
+        _glPosting = glPosting;
     }
 
     /// <summary>
@@ -940,6 +943,20 @@ public class DataController : ControllerBase
             if (!access.Allows(transition.RequiredPermission))
             {
                 return DenyAccess();
+            }
+
+            // Posting rules that depend on a linked record — the account not being a group,
+            // the period being open — cannot be written as field rules, because the grammar
+            // has no way to reach through a Link. They are checked here, at the moment an
+            // entry actually becomes part of the books.
+            if (entityDef.Name == "gl_entry"
+                && string.Equals(transitionName, "submit", StringComparison.OrdinalIgnoreCase))
+            {
+                var problems = await _glPosting.CheckPostableAsync(id);
+                if (problems.Count > 0)
+                {
+                    return BadRequest(new { error = "This entry cannot be posted", problems });
+                }
             }
 
             await using var dbTransaction = await _context.Database.BeginTransactionAsync();

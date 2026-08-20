@@ -56,6 +56,8 @@ builder.Services.AddScoped<RecordValidator>();
 builder.Services.AddScoped<WorkflowService>();
 builder.Services.AddScoped<MetadataService>();
 builder.Services.AddScoped<TreeService>();
+builder.Services.AddScoped<Hera.Infrastructure.Modules.AccountingModule>();
+builder.Services.AddScoped<Hera.Infrastructure.Modules.GlPostingService>();
 
 builder.Services.AddCors(options =>
 {
@@ -78,6 +80,14 @@ using (var scope = app.Services.CreateScope())
     var workflowService = scope.ServiceProvider.GetRequiredService<WorkflowService>();
     await dbContext.Database.MigrateAsync();
     await SeedInitialData(dbContext, tableGenService, formLayoutService, workflowService);
+
+    // Accounting defines itself through MetadataService, exactly as the admin UI would.
+    // Installing it here rather than seeding tables directly is what keeps the claim honest.
+    var accounting = scope.ServiceProvider
+        .GetRequiredService<Hera.Infrastructure.Modules.AccountingModule>();
+    await accounting.InstallAsync();
+
+    await GrantAccountingPermissions(dbContext);
 }
 
 // Configure the HTTP request pipeline
@@ -551,6 +561,51 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
         }
         await context.SaveChangesAsync();
     }
+}
+
+/// <summary>
+/// Admin already holds every permission across all entities, so it needs nothing here. The
+/// User role gets day-to-day ledger work: read, create, and submit entries, but not cancel
+/// them and not redefine the chart.
+/// </summary>
+async Task GrantAccountingPermissions(HeraDbContext context)
+{
+    var userRole = await context.Roles.FirstOrDefaultAsync(r => r.Name == "User");
+    if (userRole == null) return;
+
+    var entities = await context.EntityDefinitions
+        .Where(e => e.Name == "gl_entry" || e.Name == "gl_account" || e.Name == "fiscal_period")
+        .ToListAsync();
+
+    foreach (var entity in entities)
+    {
+        var wanted = entity.Name == "gl_entry"
+            ? new[] { PermissionType.Read, PermissionType.Write, PermissionType.Create, PermissionType.Submit }
+            : new[] { PermissionType.Read };
+
+        foreach (var permission in wanted)
+        {
+            var exists = await context.PermissionRules.AnyAsync(r =>
+                r.RoleId == userRole.Id
+                && r.EntityDefinitionId == entity.Id
+                && r.FieldDefinitionId == null
+                && r.PermissionType == permission);
+
+            if (exists) continue;
+
+            context.PermissionRules.Add(new PermissionRule
+            {
+                Id = Guid.NewGuid(),
+                RoleId = userRole.Id,
+                EntityDefinitionId = entity.Id,
+                PermissionType = permission,
+                CreatedAt = DateTime.UtcNow,
+                ModifiedAt = DateTime.UtcNow
+            });
+        }
+    }
+
+    await context.SaveChangesAsync();
 }
 
 string HashPassword(string password)

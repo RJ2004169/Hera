@@ -401,3 +401,58 @@ Content-Type: application/json
 ### An aggregate in a filter is refused rather than half-supported
 GET {{baseUrl}}/api/v1/data/journal_entry?filter=sum(lines.debit)>50
 Authorization: Bearer {{token}}
+
+### =====================================
+### ACCOUNTING (Phase 8)
+### =====================================
+### The ledger is defined through the low-code layer — gl_account is a tree entity,
+### gl_entry is submittable with gl_entry_line as its child table, and the balance rule
+### is an ordinary field rule. It installs itself at startup.
+
+### The Chart of Accounts, nested
+GET {{baseUrl}}/api/accounting/chart
+Authorization: Bearer {{token}}
+
+### Trial balance — totals debits and credits and says whether they agree
+GET {{baseUrl}}/api/accounting/trial-balance
+Authorization: Bearer {{token}}
+
+### Integrity: sums every posted line. Non-zero means something bypassed the rules.
+GET {{baseUrl}}/api/accounting/integrity
+Authorization: Bearer {{token}}
+
+### Accounts and periods are ordinary records
+GET {{baseUrl}}/api/v1/data/gl_account
+Authorization: Bearer {{token}}
+
+###
+GET {{baseUrl}}/api/v1/data/fiscal_period
+Authorization: Bearer {{token}}
+
+### A journal entry. Replace the ids with ones from the two lists above.
+POST {{baseUrl}}/api/v1/data/gl_entry
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "entry_date": "2026-08-15",
+  "narration": "August rent",
+  "period": "REPLACE_WITH_OPEN_PERIOD_ID",
+  "lines": [
+    { "account": "REPLACE_WITH_RENT_ACCOUNT_ID", "debit": 1200, "credit": 0 },
+    { "account": "REPLACE_WITH_BANK_ACCOUNT_ID", "debit": 0, "credit": 1200 }
+  ]
+}
+
+### Post it. Rules that depend on a linked record are checked here, not at save:
+### the account must not be a group, and the period must be open.
+POST {{baseUrl}}/api/v1/data/gl_entry/REPLACE_WITH_ENTRY_ID/transition/submit
+Authorization: Bearer {{token}}
+
+### Once posted it is immutable — this returns 409, from the ordinary workflow
+PATCH {{baseUrl}}/api/v1/data/gl_entry/REPLACE_WITH_ENTRY_ID
+Authorization: Bearer {{token}}
+Content-Type: application/json
+If-Match: REPLACE_WITH_MODIFIED_AT
+
+{ "narration": "tampered" }

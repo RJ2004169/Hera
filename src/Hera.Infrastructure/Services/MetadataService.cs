@@ -188,7 +188,8 @@ public class MetadataService
         string? options,
         string? validationExpression,
         string? dependsOn,
-        FieldFormat format = FieldFormat.None)
+        FieldFormat format = FieldFormat.None,
+        bool isUnique = false)
     {
         var nameError = ValidateName(fieldName, "Field name");
         if (nameError != null) return MetadataResult.Failed(nameError);
@@ -238,9 +239,13 @@ public class MetadataService
             // can never half-succeed against the physical table.
             StorageMode = fieldType == FieldType.Table ? StorageMode.Column : StorageMode.JsonbKey,
             IsRequired = isRequired,
+            IsUnique = isUnique,
             InListView = inListView,
             Options = options,
             Format = format,
+            // Note: for a JSONB-backed field this is enforced by RecordValidator rather than
+            // a database constraint, since only real columns can carry UNIQUE. That is the
+            // trade for being able to add a field without a migration.
             ValidationExpression = validationExpression,
             DependsOn = dependsOn,
             SortOrder = nextSortOrder + 1,
