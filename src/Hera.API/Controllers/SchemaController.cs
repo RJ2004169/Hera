@@ -105,6 +105,10 @@ public class SchemaController : ControllerBase
             label = entityDef.Label,
             version = entityDef.Version,
             isSubmittable = entityDef.IsSubmittable,
+            isTree = entityDef.IsTree,
+            // Which field identifies a record when it is referenced from elsewhere. Null
+            // means the client falls back to guessing.
+            displayField = entityDef.DisplayField,
             fields
         });
     }
@@ -189,6 +193,10 @@ public class SchemaController : ControllerBase
         if (f.DefaultValue != null) schema["default"] = f.DefaultValue;
         if (f.Precision.HasValue) schema["precision"] = f.Precision.Value;
 
+        // Declared rather than inferred from the field's name, so the client and the server
+        // agree on which fields are emails instead of both guessing separately.
+        if (f.Format != FieldFormat.None) schema["format"] = f.Format.ToString();
+
         // Link fields store the linked entity name in Options
         if (f.FieldType == FieldType.Link && f.Options != null)
             schema["linkEntity"] = f.Options;
@@ -249,6 +257,7 @@ public class SchemaController : ControllerBase
 
         if (f.Precision.HasValue) schema["precision"] = f.Precision.Value;
         if (f.DefaultValue != null) schema["default"] = f.DefaultValue;
+        if (f.Format != FieldFormat.None) schema["format"] = f.Format.ToString();
 
         if (f.FieldType == FieldType.Link && f.Options != null)
             schema["linkEntity"] = f.Options;

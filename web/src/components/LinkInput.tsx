@@ -12,11 +12,12 @@ interface LinkInputProps {
 /**
  * Picks a record from another entity.
  *
- * Loads a page of candidates and labels each one from the target entity's list-view
- * fields, because nothing in the metadata says which field is a record's display name.
- * That is a real gap: a `DisplayField` on EntityDefinition would remove the guess, and
- * this becomes a typeahead rather than a dropdown once the target has more rows than a
- * single page.
+ * Labels each candidate using the target entity's declared `displayField`. When an entity
+ * does not name one, it falls back to the first text-ish fields — a guess, and marked as
+ * such, rather than the default it used to be.
+ *
+ * Still loads a single page: this wants to become a typeahead against `?filter=` once a
+ * target entity has more rows than one page holds.
  */
 export function LinkInput({ linkEntity, value, disabled, onChange }: LinkInputProps) {
   const [records, setRecords] = useState<RecordData[]>([]);
@@ -36,10 +37,12 @@ export function LinkInput({ linkEntity, value, disabled, onChange }: LinkInputPr
       .then(([schema, list]) => {
         if (cancelled) return;
         setLabelFields(
-          schema.fields
-            .filter((f) => f.fieldType === "Data" || f.fieldType === "Text")
-            .slice(0, 2)
-            .map((f) => f.fieldname)
+          schema.displayField
+            ? [schema.displayField]
+            : schema.fields
+                .filter((f) => f.fieldType === "Data" || f.fieldType === "Text")
+                .slice(0, 2)
+                .map((f) => f.fieldname)
         );
         setRecords(list.records);
       })

@@ -110,6 +110,13 @@ public class RecordValidator
                 continue;
             }
 
+            var formatError = CheckFormat(field, value);
+            if (formatError != null)
+            {
+                errors.Add(formatError);
+                continue;
+            }
+
             if (field.IsUnique && await IsDuplicateAsync(entity, field, value, existingRecordId))
             {
                 errors.Add(new ValidationError(
@@ -181,6 +188,46 @@ public class RecordValidator
         }
 
         return null;
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex EmailPattern =
+        new(@"^[^\s@]+@[^\s@]+\.[^\s@]+$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    private static readonly System.Text.RegularExpressions.Regex PhonePattern =
+        new(@"^\+?[0-9][0-9\s\-().]{4,}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// Enforces a declared format. Previously the client guessed at this from the field's
+    /// name and the server checked nothing, so a malformed address entered through the API
+    /// was simply stored.
+    /// </summary>
+    private static ValidationError? CheckFormat(FieldDefinition field, object value)
+    {
+        if (field.Format == FieldFormat.None) return null;
+
+        var text = value.ToString();
+        if (string.IsNullOrWhiteSpace(text)) return null;
+
+        var ok = field.Format switch
+        {
+            FieldFormat.Email => EmailPattern.IsMatch(text),
+            FieldFormat.Url => Uri.TryCreate(text, UriKind.Absolute, out var uri)
+                               && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps),
+            FieldFormat.Phone => PhonePattern.IsMatch(text),
+            _ => true
+        };
+
+        if (ok) return null;
+
+        var expectation = field.Format switch
+        {
+            FieldFormat.Email => "a valid email address",
+            FieldFormat.Url => "a valid web address starting http:// or https://",
+            FieldFormat.Phone => "a valid phone number",
+            _ => field.Format.ToString()
+        };
+
+        return new ValidationError(field.FieldName, $"{field.Label} must be {expectation}.");
     }
 
     /// <summary>

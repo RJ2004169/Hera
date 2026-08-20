@@ -67,6 +67,8 @@ export interface FieldSchema {
   childEntity?: string;
   childFields?: ChildFieldSchema[];
   options?: string[];
+  /** A declared shape for a text value: Email, Url, or Phone. */
+  format?: "Email" | "Url" | "Phone";
   /** Computed per user: "write" or "read". Unreadable fields are omitted entirely. */
   access?: "write" | "read";
   dependsOn?: FieldRule;
@@ -78,6 +80,9 @@ export interface DataSchema {
   label: string;
   version: number;
   isSubmittable: boolean;
+  isTree: boolean;
+  /** Which field names a record when referenced elsewhere. Null means fall back to a guess. */
+  displayField: string | null;
   fields: FieldSchema[];
 }
 

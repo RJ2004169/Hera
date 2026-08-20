@@ -308,6 +308,13 @@ public class QueryBuilder
             _parameters[paramName] = CoerceForColumn(field, value);
         }
 
+        if (_entity.IsTree && values.TryGetValue("parent_id", out var newParent))
+        {
+            columns.Add("\"parent_id\"");
+            paramNames.Add("@parent_id");
+            _parameters["parent_id"] = CoerceParentId(newParent);
+        }
+
         if (jsonbValues.Count > 0)
         {
             columns.Add("\"custom_data\"");
@@ -343,6 +350,12 @@ public class QueryBuilder
             var paramName = $"@{key}";
             setClauses.Add($"\"{key}\" = {paramName}");
             _parameters[paramName] = CoerceForColumn(field, value);
+        }
+
+        if (_entity.IsTree && values.TryGetValue("parent_id", out var movedParent))
+        {
+            setClauses.Add("\"parent_id\" = @parent_id");
+            _parameters["parent_id"] = CoerceParentId(movedParent);
         }
 
         if (jsonbValues.Count > 0)
@@ -444,6 +457,23 @@ public class QueryBuilder
         }
     }
 
+    /// <summary>
+    /// A parent reference arrives as a string like any other id. An explicit null means
+    /// "move to the top level", which is a legitimate thing to ask for.
+    /// </summary>
+    private static object CoerceParentId(object? value)
+    {
+        if (value is null or DBNull) return DBNull.Value;
+        if (value is Guid guid) return guid;
+
+        var text = value.ToString();
+        if (string.IsNullOrWhiteSpace(text)) return DBNull.Value;
+
+        return Guid.TryParse(text, out var parsed)
+            ? parsed
+            : throw new ExpressionCompilationException("parent_id must be a record id.");
+    }
+
     private static string? FormatCursorValue(object? value) => value switch
     {
         null => null,
@@ -517,6 +547,9 @@ public class QueryBuilder
         // Always returned: it is the token a caller sends back to prove it is updating the
         // version of the record it actually read.
         Add("modified_at");
+        // A tree record's place in the hierarchy is part of the record, not metadata about
+        // it, so a caller that reads one gets its parent too.
+        if (_entity.IsTree) Add("parent_id");
         foreach (var field in _selectedFields) Add(field);
         foreach (var key in SortKeys) Add(key.Field);
 

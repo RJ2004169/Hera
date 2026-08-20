@@ -103,6 +103,7 @@ public class HeraDbContext : DbContext
             entity.Property(e => e.Label).IsRequired().HasMaxLength(256);
             entity.Property(e => e.TableName).IsRequired().HasMaxLength(128);
             entity.Property(e => e.NamingRule).HasMaxLength(128);
+            entity.Property(e => e.DisplayField).HasMaxLength(128);
             entity.Property(e => e.Version).HasDefaultValue(1);
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.ModifiedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");

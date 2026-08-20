@@ -23,19 +23,22 @@ public class DataController : ControllerBase
     private readonly ChildTableService _childTables;
     private readonly RecordValidator _validator;
     private readonly WorkflowService _workflow;
+    private readonly TreeService _tree;
 
     public DataController(
         HeraDbContext context,
         IPermissionService permissionService,
         ChildTableService childTables,
         RecordValidator validator,
-        WorkflowService workflow)
+        WorkflowService workflow,
+        TreeService tree)
     {
         _context = context;
         _permissionService = permissionService;
         _childTables = childTables;
         _validator = validator;
         _workflow = workflow;
+        _tree = tree;
     }
 
     /// <summary>
@@ -62,6 +65,32 @@ public class DataController : ControllerBase
             error = $"This record is {state} and cannot be changed. " +
                     "Cancel it and amend to make a correction."
         });
+    }
+
+    /// <summary>
+    /// Checks a proposed position in the hierarchy. A cycle has to be impossible rather than
+    /// merely unlikely, because every recursive query over the tree would then run forever.
+    /// </summary>
+    private async Task<IActionResult?> ValidateParentAsync(
+        EntityDefinition entityDef,
+        Guid? recordId,
+        IReadOnlyDictionary<string, object> values)
+    {
+        if (!entityDef.IsTree || !values.TryGetValue("parent_id", out var raw)) return null;
+        if (raw is null or DBNull) return null;
+
+        if (!Guid.TryParse(raw.ToString(), out var parentId))
+        {
+            return ValidationFailed(new List<ValidationError>
+            {
+                new("parent_id", "parent_id must be a record id.")
+            });
+        }
+
+        var error = await _tree.ValidateParentAsync(entityDef, recordId, parentId);
+        return error == null
+            ? null
+            : ValidationFailed(new List<ValidationError> { new("parent_id", error) });
     }
 
     private IActionResult ValidationFailed(List<ValidationError> errors) =>
@@ -587,6 +616,9 @@ public class DataController : ControllerBase
             var invalid = await ValidateAsync(entityDef, normalized, values, isPartialUpdate: false, null);
             if (invalid != null) return invalid;
 
+            var badParent = await ValidateParentAsync(entityDef, null, normalized);
+            if (badParent != null) return badParent;
+
             var brokenLinks = await _childTables.FindBrokenLinksAsync(entityDef.Fields, normalized);
             if (brokenLinks.Count > 0)
             {
@@ -677,6 +709,9 @@ public class DataController : ControllerBase
 
             var invalid = await ValidateAsync(entityDef, normalized, values, isPartialUpdate: true, id);
             if (invalid != null) return invalid;
+
+            var badParent = await ValidateParentAsync(entityDef, id, normalized);
+            if (badParent != null) return badParent;
 
             var brokenLinks = await _childTables.FindBrokenLinksAsync(entityDef.Fields, normalized);
             if (brokenLinks.Count > 0)

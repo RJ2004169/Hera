@@ -93,7 +93,9 @@ public class MetadataService
         string label,
         Guid moduleId,
         bool isSubmittable,
-        bool isChildTable)
+        bool isChildTable,
+        bool isTree = false,
+        string? displayField = null)
     {
         var nameError = ValidateName(name, "Entity name");
         if (nameError != null) return MetadataResult.Failed(nameError);
@@ -123,6 +125,8 @@ public class MetadataService
             IsCustom = true,
             IsSubmittable = isSubmittable,
             IsChildTable = isChildTable,
+            IsTree = isTree,
+            DisplayField = displayField,
             Version = 1,
             CreatedAt = DateTime.UtcNow,
             ModifiedAt = DateTime.UtcNow
@@ -145,6 +149,33 @@ public class MetadataService
     }
 
     /// <summary>
+    /// Names which field identifies a record when it is referenced from elsewhere.
+    /// Validated against the entity's fields, because a name that does not resolve would
+    /// silently fall back to guessing — the exact behaviour this exists to replace.
+    /// </summary>
+    public async Task<MetadataResult> SetDisplayFieldAsync(EntityDefinition entity, string? fieldName)
+    {
+        if (fieldName != null)
+        {
+            var exists = await _context.FieldDefinitions
+                .AnyAsync(f => f.EntityDefinitionId == entity.Id && f.FieldName == fieldName);
+
+            if (!exists)
+            {
+                return MetadataResult.Failed($"'{entity.Name}' has no field named '{fieldName}'.");
+            }
+        }
+
+        var tracked = await _context.EntityDefinitions.FirstAsync(e => e.Id == entity.Id);
+        tracked.DisplayField = fieldName;
+        tracked.Version += 1;
+        tracked.ModifiedAt = DateTime.UtcNow;
+        await _context.SaveChangesAsync();
+
+        return MetadataResult.Ok(new { entity = entity.Name, displayField = fieldName });
+    }
+
+    /// <summary>
     /// Adds a field to an existing entity. Always JSONB-backed — see the class comment.
     /// </summary>
     public async Task<MetadataResult> AddFieldAsync(
@@ -156,7 +187,8 @@ public class MetadataService
         bool inListView,
         string? options,
         string? validationExpression,
-        string? dependsOn)
+        string? dependsOn,
+        FieldFormat format = FieldFormat.None)
     {
         var nameError = ValidateName(fieldName, "Field name");
         if (nameError != null) return MetadataResult.Failed(nameError);
@@ -208,6 +240,7 @@ public class MetadataService
             IsRequired = isRequired,
             InListView = inListView,
             Options = options,
+            Format = format,
             ValidationExpression = validationExpression,
             DependsOn = dependsOn,
             SortOrder = nextSortOrder + 1,
@@ -242,7 +275,8 @@ public class MetadataService
         bool? isRequired,
         bool? inListView,
         string? validationExpression,
-        string? dependsOn)
+        string? dependsOn,
+        FieldFormat? format = null)
     {
         var field = await _context.FieldDefinitions
             .FirstOrDefaultAsync(f => f.EntityDefinitionId == entity.Id && f.FieldName == fieldName);
@@ -257,6 +291,7 @@ public class MetadataService
         if (ruleError != null) return MetadataResult.Failed(ruleError);
 
         if (label != null) field.Label = label;
+        if (format.HasValue) field.Format = format.Value;
         if (isRequired.HasValue) field.IsRequired = isRequired.Value;
         if (inListView.HasValue) field.InListView = inListView.Value;
 

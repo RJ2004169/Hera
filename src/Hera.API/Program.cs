@@ -55,6 +55,7 @@ builder.Services.AddScoped<ChildTableService>();
 builder.Services.AddScoped<RecordValidator>();
 builder.Services.AddScoped<WorkflowService>();
 builder.Services.AddScoped<MetadataService>();
+builder.Services.AddScoped<TreeService>();
 
 builder.Services.AddCors(options =>
 {
@@ -223,6 +224,7 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
     };
     context.EntityDefinitions.Add(contactEntity);
     await context.SaveChangesAsync();
+    // Set after the fields exist, since it names one of them.
 
     // Create fields for Contact
     var contactFields = new[]
@@ -261,6 +263,8 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             Label = "Email",
             FieldType = FieldType.Data,
             StorageMode = StorageMode.Column,
+            // Declared, not guessed from the field being called "email".
+            Format = FieldFormat.Email,
             IsRequired = false,
             IsUnique = true,
             InListView = true,
@@ -285,6 +289,9 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
     {
         context.FieldDefinitions.Add(field);
     }
+    await context.SaveChangesAsync();
+
+    contactEntity.DisplayField = "first_name";
     await context.SaveChangesAsync();
 
     // Generate the table
@@ -423,6 +430,53 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
     await tableGenService.CreateTableAsync(invoiceEntity);
     await formLayoutService.CreateDefaultLayoutAsync(invoiceEntity);
     await workflowService.CreateDefaultWorkflowAsync(invoiceEntity);
+
+    // ---------------------------------------------------------------------------
+    // A Chart of Accounts — the entity that forced IsTree. Groups contain groups
+    // contain ledgers, and only the leaves hold money.
+    // ---------------------------------------------------------------------------
+    var accountEntity = new EntityDefinition
+    {
+        Id = Guid.NewGuid(),
+        Name = "account",
+        Label = "Account",
+        ModuleId = testModule.Id,
+        TableName = "ent_account",
+        IsTree = true,
+        DisplayField = "account_name",
+        CreatedAt = DateTime.UtcNow,
+        ModifiedAt = DateTime.UtcNow
+    };
+    context.EntityDefinitions.Add(accountEntity);
+    await context.SaveChangesAsync();
+
+    context.FieldDefinitions.AddRange(
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = accountEntity.Id,
+            FieldName = "account_name", Label = "Account Name",
+            FieldType = FieldType.Data, StorageMode = StorageMode.Column,
+            IsRequired = true, InListView = true, SortOrder = 1, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = accountEntity.Id,
+            FieldName = "account_type", Label = "Type",
+            FieldType = FieldType.Select, StorageMode = StorageMode.Column,
+            Options = "Asset, Liability, Equity, Revenue, Expense",
+            IsRequired = true, InListView = true, SortOrder = 2, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = accountEntity.Id,
+            FieldName = "is_group", Label = "Is Group",
+            FieldType = FieldType.Check, StorageMode = StorageMode.Column,
+            // Groups organise; only non-groups may carry postings.
+            InListView = true, SortOrder = 3, CreatedAt = DateTime.UtcNow
+        });
+    await context.SaveChangesAsync();
+    await tableGenService.CreateTableAsync(accountEntity);
+    await formLayoutService.CreateDefaultLayoutAsync(accountEntity);
 
     // Seed permissions (if not already done)
     var permissionsExist = await context.PermissionRules.AnyAsync();

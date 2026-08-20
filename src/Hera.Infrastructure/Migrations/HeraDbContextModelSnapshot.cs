@@ -110,6 +110,10 @@ namespace Hera.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
+                    b.Property<string>("DisplayField")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
                     b.Property<bool>("IsChildTable")
                         .HasColumnType("boolean");
 
@@ -198,6 +202,9 @@ namespace Hera.Infrastructure.Migrations
                         .HasColumnType("character varying(128)");
 
                     b.Property<int>("FieldType")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Format")
                         .HasColumnType("integer");
 
                     b.Property<bool>("InListView")

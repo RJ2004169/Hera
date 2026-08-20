@@ -2,9 +2,28 @@ import { evaluate } from "./evaluate";
 import type { FieldSchema } from "./types";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_RE = /^\+?[0-9][0-9\s\-().]{4,}$/;
 
-function looksLikeEmailField(field: FieldSchema): boolean {
-  return /email/i.test(field.fieldname) || /email/i.test(field.label);
+/**
+ * Checks a declared format. This used to guess from whether the field's *name* contained
+ * "email", which silently validated `contact_email` and silently did not validate
+ * `primary_contact`. The server now declares the format and enforces the same rule.
+ */
+function checkFormat(field: FieldSchema, value: unknown): string | null {
+  const text = String(value);
+
+  switch (field.format) {
+    case "Email":
+      return EMAIL_RE.test(text) ? null : `${field.label} must be a valid email address`;
+    case "Url":
+      return /^https?:\/\/\S+$/i.test(text)
+        ? null
+        : `${field.label} must be a valid web address starting http:// or https://`;
+    case "Phone":
+      return PHONE_RE.test(text) ? null : `${field.label} must be a valid phone number`;
+    default:
+      return null;
+  }
 }
 
 function isBlank(value: unknown): boolean {
@@ -35,11 +54,12 @@ export function validateField(
     return null;
   }
 
+  // A declared format applies regardless of field type.
+  const formatError = checkFormat(field, value);
+  if (formatError) return formatError;
+
   switch (field.fieldType) {
     case "Data":
-      if (looksLikeEmailField(field) && !EMAIL_RE.test(String(value))) {
-        return `${field.label} must be a valid email address`;
-      }
       return null;
 
     case "Int": {

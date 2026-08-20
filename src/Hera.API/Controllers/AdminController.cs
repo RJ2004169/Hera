@@ -90,7 +90,9 @@ public class AdminController : ControllerBase
         string Label,
         Guid ModuleId,
         bool IsSubmittable = false,
-        bool IsChildTable = false);
+        bool IsChildTable = false,
+        bool IsTree = false,
+        string? DisplayField = null);
 
     /// <summary>
     /// POST /api/admin/entities — defines an entity and builds everything it needs to be
@@ -106,7 +108,7 @@ public class AdminController : ControllerBase
 
         var result = await _metadata.CreateEntityAsync(
             request.Name, request.Label, request.ModuleId,
-            request.IsSubmittable, request.IsChildTable);
+            request.IsSubmittable, request.IsChildTable, request.IsTree, request.DisplayField);
 
         return result.Success
             ? Created($"/api/meta/{request.Name}", result.Value)
@@ -141,7 +143,8 @@ public class AdminController : ControllerBase
         bool InListView = false,
         string? Options = null,
         string? ValidationExpression = null,
-        string? DependsOn = null);
+        string? DependsOn = null,
+        FieldFormat Format = FieldFormat.None);
 
     /// <summary>
     /// POST /api/admin/entities/{entity}/fields
@@ -162,7 +165,7 @@ public class AdminController : ControllerBase
         var result = await _metadata.AddFieldAsync(
             entityDef, request.FieldName, request.Label, request.FieldType,
             request.IsRequired, request.InListView, request.Options,
-            request.ValidationExpression, request.DependsOn);
+            request.ValidationExpression, request.DependsOn, request.Format);
 
         return result.Success
             ? Ok(result.Value)
@@ -174,7 +177,8 @@ public class AdminController : ControllerBase
         bool? IsRequired = null,
         bool? InListView = null,
         string? ValidationExpression = null,
-        string? DependsOn = null);
+        string? DependsOn = null,
+        FieldFormat? Format = null);
 
     [HttpPatch("entities/{entity}/fields/{fieldName}")]
     public async Task<IActionResult> UpdateField(
@@ -192,7 +196,7 @@ public class AdminController : ControllerBase
 
         var result = await _metadata.UpdateFieldAsync(
             entityDef, fieldName, request.Label, request.IsRequired,
-            request.InListView, request.ValidationExpression, request.DependsOn);
+            request.InListView, request.ValidationExpression, request.DependsOn, request.Format);
 
         return result.Success
             ? Ok(result.Value)
@@ -215,6 +219,30 @@ public class AdminController : ControllerBase
         return result.Success
             ? Ok(result.Value)
             : BadRequest(new { error = result.Error });
+    }
+
+    public record SetDisplayFieldRequest(string? FieldName);
+
+    /// <summary>
+    /// PUT /api/admin/entities/{entity}/display-field — which field names a record when it
+    /// is referenced from elsewhere.
+    /// </summary>
+    [HttpPut("entities/{entity}/display-field")]
+    public async Task<IActionResult> SetDisplayField(
+        string entity,
+        [FromBody] SetDisplayFieldRequest request)
+    {
+        var userId = GetUserId();
+        if (userId == null) return Unauthorized(new { error = "User ID not found in token" });
+
+        var entityDef = await FindEntityAsync(entity);
+        if (entityDef == null) return NotFound(new { error = $"Entity '{entity}' not found" });
+
+        if (!await CanAdministerAsync(userId.Value, entity)) return Denied();
+
+        var result = await _metadata.SetDisplayFieldAsync(entityDef, request.FieldName);
+
+        return result.Success ? Ok(result.Value) : BadRequest(new { error = result.Error });
     }
 
     // -----------------------------------------------------------------------------
@@ -482,6 +510,8 @@ public class AdminController : ControllerBase
             entityDef.IsCustom,
             entityDef.IsChildTable,
             entityDef.IsSubmittable,
+            entityDef.IsTree,
+            entityDef.DisplayField,
             entityDef.Version,
             fields = entityDef.Fields
                 .OrderBy(f => f.SortOrder)
@@ -501,6 +531,7 @@ public class AdminController : ControllerBase
                     f.ValidationExpression,
                     f.DependsOn,
                     f.SortOrder,
+                    format = f.Format.ToString(),
                     // A Column-mode field cannot be removed from here; dropping it needs a
                     // reviewed migration. The UI uses this to disable the action rather
                     // than offering something that will be refused.
