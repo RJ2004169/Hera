@@ -247,6 +247,32 @@ Two bugs this flow exposed, both now fixed and worth re-checking:
 - `custom_data` was only created when an entity already had a JSONB field, so an entity
   created empty then given fields failed at the first write.
 
+## Admin UI (Phase 7)
+
+**Endpoints auto-verified. The screens themselves are needs eyes** — type-checked, not
+clicked through.
+
+Log in as admin; an **Admin** link appears in the top nav. It does not appear for
+`guest@hera.local`, because whether to show it comes from `/api/admin/me` rather than a
+hardcoded role name.
+
+- [ ] **Entities** lists everything including `invoice_item`, which the main nav hides
+- [ ] **New Entity** creates one and jumps straight to its editor
+- [ ] Adding a field to the new entity, then visiting its record list, shows the field —
+      the add both defines it and places it on the form
+- [ ] A validation rule typed into the field form is enforced on the next record you save
+- [ ] Seeded fields show **locked** instead of Remove, because they are Column-backed and
+      dropping one needs a reviewed migration
+- [ ] Fields you added yourself can be removed; re-adding one brings its data back, since
+      removal drops the definition and not the stored values
+- [ ] **Permissions** grants and revokes take effect immediately, not after five minutes
+- [ ] A role with no grants shows the default-deny explanation rather than an empty grid
+
+**Worth a look:** the permissions screen is a list of grants, not a checkbox matrix. The
+model is grant-only — a rule exists or it does not, and there is no "denied" state. A matrix
+of empty boxes would imply deny rules exist, which they deliberately do not. Tell me if that
+reads wrong to you.
+
 ---
 
 ## Known gaps, deliberately not built yet

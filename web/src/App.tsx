@@ -3,6 +3,10 @@ import { Navigate, NavLink, Route, Routes, useNavigate, useParams } from "react-
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { api } from "./api/client";
 import { LoginPage } from "./pages/LoginPage";
+import { EntityListPage } from "./admin/EntityListPage";
+import { EntityEditorPage } from "./admin/EntityEditorPage";
+import { PermissionsPage } from "./admin/PermissionsPage";
+import type { Capabilities } from "./admin/types";
 import { ListView } from "./components/ListView";
 import { FormRenderer } from "./components/FormRenderer";
 import "./App.css";
@@ -24,14 +28,17 @@ interface EntityListing {
 function EntityNav() {
   const { isAuthenticated } = useAuth();
   const [entities, setEntities] = useState<{ name: string; label: string }[]>([]);
+  const [canAdminister, setCanAdminister] = useState(false);
 
   useEffect(() => {
     if (!isAuthenticated) {
       setEntities([]);
+      setCanAdminister(false);
       return;
     }
 
     let cancelled = false;
+
     api
       .get<EntityListing>("/Metadata/entities")
       .then((res) => {
@@ -40,12 +47,21 @@ function EntityNav() {
       // Navigation is not worth failing the page over.
       .catch(() => undefined);
 
+    // Whether to offer the admin area comes from the server rather than a hardcoded role
+    // name, so the link cannot drift from what the permission model actually allows.
+    api
+      .get<Capabilities>("/api/admin/me")
+      .then((res) => {
+        if (!cancelled) setCanAdminister(res.canAdminister);
+      })
+      .catch(() => undefined);
+
     return () => {
       cancelled = true;
     };
   }, [isAuthenticated]);
 
-  if (entities.length === 0) return null;
+  if (entities.length === 0 && !canAdminister) return null;
 
   return (
     <nav className="entity-nav">
@@ -58,6 +74,15 @@ function EntityNav() {
           {entity.label}
         </NavLink>
       ))}
+
+      {canAdminister && (
+        <NavLink
+          to="/admin/entities"
+          className={({ isActive }) => (isActive ? "active admin-link" : "admin-link")}
+        >
+          Admin
+        </NavLink>
+      )}
     </nav>
   );
 }
@@ -112,6 +137,32 @@ function AppShell() {
       <main className="app-main">
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+
+          {/* Declared before /:entity, which would otherwise capture "admin". */}
+          <Route
+            path="/admin/entities"
+            element={
+              <RequireAuth>
+                <EntityListPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/admin/entities/:entity"
+            element={
+              <RequireAuth>
+                <EntityEditorPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/admin/permissions"
+            element={
+              <RequireAuth>
+                <PermissionsPage />
+              </RequireAuth>
+            }
+          />
           <Route
             path="/:entity"
             element={

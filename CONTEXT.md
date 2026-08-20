@@ -3,7 +3,7 @@
 The file to read first. What exists, how to run it, what was decided and why, and what is
 still missing. Kept current as work lands.
 
-**Last updated:** 2026-08-20, after Phase 7 backend (metadata write API).
+**Last updated:** 2026-08-20, after Phase 7. Project A is complete.
 
 ---
 
@@ -95,7 +95,7 @@ it.
 | 4 — Form schema + renderer | Done, including Link fields and child tables |
 | 5 — Validation | Done, server-side and client-side |
 | 6 — Workflow | Done: Draft → Submitted → Cancelled, plus amend |
-| 7 — Admin | **Backend done.** UI not built. |
+| 7 — Admin | Done: metadata write API plus screens for entities, fields, and permissions |
 | 8–9 — Modules | Not started |
 
 ---

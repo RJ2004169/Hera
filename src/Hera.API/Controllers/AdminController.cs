@@ -378,4 +378,151 @@ public class AdminController : ControllerBase
             })
         });
     }
+
+    // -----------------------------------------------------------------------------
+    // What the admin UI needs to render itself
+    // -----------------------------------------------------------------------------
+
+    /// <summary>
+    /// GET /api/admin/me — what this user is allowed to do.
+    ///
+    /// The navigation needs to know whether to offer an admin area at all. Without this the
+    /// UI would either show a link that 403s, or hardcode a role name and drift from the
+    /// permission model.
+    /// </summary>
+    [HttpGet("me")]
+    public async Task<IActionResult> Me()
+    {
+        var userId = GetUserId();
+        if (userId == null) return Unauthorized(new { error = "User ID not found in token" });
+
+        var user = await _context.Users
+            .AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Id == userId.Value);
+
+        if (user == null) return Unauthorized(new { error = "User not found" });
+
+        var roles = await _context.UserRoles
+            .Where(ur => ur.UserId == userId.Value)
+            .Include(ur => ur.Role)
+            .AsNoTracking()
+            .Select(ur => ur.Role.Name)
+            .ToListAsync();
+
+        return Ok(new
+        {
+            userId = user.Id,
+            user.Email,
+            roles,
+            canAdminister = await CanCreateEntitiesAsync(userId.Value)
+        });
+    }
+
+    /// <summary>
+    /// GET /api/admin/entities — every entity, for administration.
+    ///
+    /// Deliberately different from /Metadata/entities, which drives navigation: that one
+    /// hides child tables and filters by read access. Administering an entity means editing
+    /// invoice_item too, and it is a different question from whether you may read its rows.
+    /// </summary>
+    [HttpGet("entities")]
+    public async Task<IActionResult> ListEntities()
+    {
+        var userId = GetUserId();
+        if (userId == null) return Unauthorized(new { error = "User ID not found in token" });
+        if (!await CanCreateEntitiesAsync(userId.Value)) return Denied();
+
+        var entities = await _context.EntityDefinitions
+            .Include(e => e.Module)
+            .Include(e => e.Fields)
+            .AsNoTracking()
+            .OrderBy(e => e.Label)
+            .ToListAsync();
+
+        return Ok(new
+        {
+            entities = entities.Select(e => new
+            {
+                e.Name,
+                e.Label,
+                e.TableName,
+                e.IsCustom,
+                e.IsChildTable,
+                e.IsSubmittable,
+                e.Version,
+                module = e.Module?.Label,
+                fieldCount = e.Fields.Count
+            })
+        });
+    }
+
+    /// <summary>
+    /// GET /api/admin/entities/{entity} — the raw field definitions.
+    ///
+    /// /api/meta/{entity} is a *render* schema: permission-filtered, with unreadable fields
+    /// omitted and storage details hidden because a form has no use for them. An editor
+    /// needs the opposite — every field, and the properties that decide how it behaves.
+    /// </summary>
+    [HttpGet("entities/{entity}")]
+    public async Task<IActionResult> GetEntity(string entity)
+    {
+        var userId = GetUserId();
+        if (userId == null) return Unauthorized(new { error = "User ID not found in token" });
+
+        var entityDef = await FindEntityAsync(entity);
+        if (entityDef == null) return NotFound(new { error = $"Entity '{entity}' not found" });
+
+        if (!await CanAdministerAsync(userId.Value, entity)) return Denied();
+
+        return Ok(new
+        {
+            entityDef.Name,
+            entityDef.Label,
+            entityDef.TableName,
+            entityDef.IsCustom,
+            entityDef.IsChildTable,
+            entityDef.IsSubmittable,
+            entityDef.Version,
+            fields = entityDef.Fields
+                .OrderBy(f => f.SortOrder)
+                .Select(f => new
+                {
+                    f.FieldName,
+                    f.Label,
+                    fieldType = f.FieldType.ToString(),
+                    storageMode = f.StorageMode.ToString(),
+                    f.IsRequired,
+                    f.IsUnique,
+                    f.IsReadOnly,
+                    f.InListView,
+                    f.Options,
+                    f.Precision,
+                    f.DefaultValue,
+                    f.ValidationExpression,
+                    f.DependsOn,
+                    f.SortOrder,
+                    // A Column-mode field cannot be removed from here; dropping it needs a
+                    // reviewed migration. The UI uses this to disable the action rather
+                    // than offering something that will be refused.
+                    canRemove = f.StorageMode == StorageMode.JsonbKey
+                })
+        });
+    }
+
+    /// <summary>The field types an author may pick, with what each one needs.</summary>
+    [HttpGet("field-types")]
+    public IActionResult GetFieldTypes()
+    {
+        return Ok(new
+        {
+            fieldTypes = Enum.GetValues<FieldType>().Select(t => new
+            {
+                name = t.ToString(),
+                // Link and Table carry the name of the entity they point at, in Options.
+                requiresTarget = t is FieldType.Link or FieldType.Table,
+                // Select carries its choices in the same slot.
+                requiresChoices = t == FieldType.Select
+            })
+        });
+    }
 }
