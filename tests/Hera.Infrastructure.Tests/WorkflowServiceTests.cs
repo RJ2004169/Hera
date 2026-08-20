@@ -38,7 +38,10 @@ public class WorkflowServiceTests : IDisposable
         _context.EntityDefinitions.AddRange(_invoice, _contact);
         _context.SaveChanges();
 
-        _workflow = new WorkflowService(_context, new ChildTableService(_context));
+        _workflow = new WorkflowService(
+            _context,
+            new ChildTableService(_context),
+            new RecordValidator(_context));
     }
 
     public void Dispose() => _context.Dispose();

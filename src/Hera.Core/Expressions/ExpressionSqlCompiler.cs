@@ -57,6 +57,11 @@ public class ExpressionSqlCompiler
             case FieldExpression field:
                 names.Add(field.FieldName);
                 break;
+            case AggregateExpression aggregate:
+                // The collection is what has to be present for the rule to be judged; the
+                // field inside it belongs to the child entity, not this one.
+                names.Add(aggregate.Collection);
+                break;
             case BinaryExpression binary:
                 Collect(binary.Left, names);
                 Collect(binary.Right, names);
@@ -151,6 +156,9 @@ public class ExpressionSqlCompiler
                 => BindParameter(_contextVariables[ctx.FieldName]),
             FieldExpression field => CompileColumnReference(field.FieldName),
             LiteralExpression literal => CompileLiteral(literal, context),
+            AggregateExpression aggregate => throw new ExpressionCompilationException(
+                $"{aggregate.Function}() cannot be used in a filter or permission rule. " +
+                "Aggregates over child rows are available in validation rules only."),
             BinaryExpression => throw new ExpressionCompilationException(
                 "Nested expressions are not allowed on either side of a comparison."),
             _ => throw new ExpressionCompilationException("Unrecognised expression operand.")

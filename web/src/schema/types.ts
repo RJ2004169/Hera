@@ -19,12 +19,18 @@ export type FieldType =
  * One of three shapes: a binary node with op/left/right, a field reference, or a literal.
  */
 export interface ExpressionNode {
-  kind: "binary" | "field" | "literal";
+  kind: "binary" | "field" | "literal" | "aggregate";
   op?: string;
   left?: ExpressionNode;
   right?: ExpressionNode;
   name?: string;
   value?: string | number;
+  /** Aggregate only: sum, count, min, max, avg. */
+  fn?: string;
+  /** Aggregate only: the Table field holding the child rows. */
+  collection?: string;
+  /** Aggregate only: the child field being folded. Absent for count. */
+  field?: string;
 }
 
 /** A rule attached to a field: its source text, plus the tree to evaluate. */

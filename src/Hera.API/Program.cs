@@ -412,6 +412,9 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             FieldName = "items", Label = "Items",
             FieldType = FieldType.Table, StorageMode = StorageMode.Column,
             Options = "invoice_item", // Table target, same slot as Link
+            // A rule on the Table field is how a parent asserts something about its own
+            // rows. This is the shape a general ledger needs for debits == credits.
+            ValidationExpression = "count(items) > 0",
             SortOrder = 7, CreatedAt = DateTime.UtcNow
         }
     };

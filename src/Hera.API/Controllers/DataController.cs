@@ -82,8 +82,12 @@ public class DataController : ControllerBase
         bool isPartialUpdate,
         Guid? existingId)
     {
-        var errors = await _validator.ValidateAsync(
-            entityDef, entityDef.Fields.ToList(), normalized, isPartialUpdate, existingId);
+        // Parse the child collections once: they are needed both to validate each row and
+        // to fold into any aggregate rule the parent carries.
+        var childRows = new Dictionary<string, List<Dictionary<string, object>>>(
+            StringComparer.OrdinalIgnoreCase);
+
+        var errors = new List<ValidationError>();
 
         foreach (var field in entityDef.Fields.Where(ChildTableService.IsChildTableField))
         {
@@ -93,8 +97,9 @@ public class DataController : ControllerBase
             if (childEntity == null) continue;
 
             var rows = JsonValueNormalizer.AsRowList(raw);
-            var childFields = childEntity.Fields.ToList();
+            childRows[field.FieldName] = rows;
 
+            var childFields = childEntity.Fields.ToList();
             for (var i = 0; i < rows.Count; i++)
             {
                 // A child row is always sent whole, so it is never a partial update.
@@ -107,6 +112,9 @@ public class DataController : ControllerBase
                 }));
             }
         }
+
+        errors.AddRange(await _validator.ValidateAsync(
+            entityDef, entityDef.Fields.ToList(), normalized, isPartialUpdate, existingId, childRows));
 
         return errors.Count > 0 ? ValidationFailed(errors) : null;
     }

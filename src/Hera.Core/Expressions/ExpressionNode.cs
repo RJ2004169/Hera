@@ -44,6 +44,21 @@ public class ExpressionNode
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public object? Value { get; set; }
 
+    /// <summary>Aggregate function name, for an aggregate node.</summary>
+    [JsonPropertyName("fn")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Fn { get; set; }
+
+    /// <summary>The child collection an aggregate folds over.</summary>
+    [JsonPropertyName("collection")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Collection { get; set; }
+
+    /// <summary>The child field being folded. Absent for count.</summary>
+    [JsonPropertyName("field")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Field { get; set; }
+
     /// <summary>
     /// Converts a parsed expression into its serialisable form. Returns null when the text
     /// does not parse, so a broken rule degrades to "no rule" rather than breaking the
@@ -81,6 +96,13 @@ public class ExpressionNode
         {
             Kind = "literal",
             Value = literal.Value
+        },
+        AggregateExpression aggregate => new ExpressionNode
+        {
+            Kind = "aggregate",
+            Fn = aggregate.Function,
+            Collection = aggregate.Collection,
+            Field = aggregate.Field
         },
         _ => throw new ExpressionCompilationException("Unrecognised expression node.")
     };

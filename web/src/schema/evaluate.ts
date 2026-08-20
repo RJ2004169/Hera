@@ -30,12 +30,44 @@ export function evaluate(
   return truthy(resolve(node, record));
 }
 
+/**
+ * Folds a child collection to a single value, matching the server's rules exactly:
+ * an absent collection is null (so the rule is skipped), an empty one sums to zero
+ * (so an emptied grid fails a total-matches-lines rule rather than passing).
+ */
+function aggregate(node: ExpressionNode, record: Record<string, unknown>): number | null {
+  const rows = record[node.collection ?? ""];
+  if (!Array.isArray(rows)) return null;
+
+  if (node.fn === "count") return rows.length;
+
+  const numbers = rows
+    .map((row) => asNumber((row as Record<string, unknown>)[node.field ?? ""]))
+    .filter((n): n is number => n !== null);
+
+  switch (node.fn) {
+    case "sum":
+      return numbers.reduce((total, n) => total + n, 0);
+    case "min":
+      return numbers.length === 0 ? null : Math.min(...numbers);
+    case "max":
+      return numbers.length === 0 ? null : Math.max(...numbers);
+    case "avg":
+      return numbers.length === 0
+        ? null
+        : numbers.reduce((total, n) => total + n, 0) / numbers.length;
+    default:
+      return null;
+  }
+}
+
 function resolve(
   node: ExpressionNode | null | undefined,
   record: Record<string, unknown>
 ): unknown {
   if (!node) return null;
   if (node.kind === "literal") return node.value ?? null;
+  if (node.kind === "aggregate") return aggregate(node, record);
   if (node.kind === "field") {
     const value = record[node.name ?? ""];
     return value === undefined || value === "" ? null : value;

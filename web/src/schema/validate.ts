@@ -92,7 +92,10 @@ function checkRule(field: FieldSchema, values: Record<string, unknown>): string 
   if (!ast) return null;
 
   const referenced = referencedFields(ast);
-  if (referenced.some((name) => isBlank(values[name]))) return null;
+  // An empty array is a real answer, unlike an empty string, so it does not skip the rule.
+  if (referenced.some((name) => !Array.isArray(values[name]) && isBlank(values[name]))) {
+    return null;
+  }
 
   return evaluate(ast, values)
     ? null
@@ -101,6 +104,8 @@ function checkRule(field: FieldSchema, values: Record<string, unknown>): string 
 
 function referencedFields(node: import("./types").ExpressionNode): string[] {
   if (node.kind === "field") return node.name ? [node.name] : [];
+  // For an aggregate it is the collection that must be present, not the child field.
+  if (node.kind === "aggregate") return node.collection ? [node.collection] : [];
   if (node.kind === "binary") {
     return [
       ...(node.left ? referencedFields(node.left) : []),

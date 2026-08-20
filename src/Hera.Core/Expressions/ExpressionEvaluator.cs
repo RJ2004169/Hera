@@ -3,6 +3,25 @@ using System.Globalization;
 namespace Hera.Core.Expressions;
 
 /// <summary>
+/// Everything an expression can see: the record's own values, any context variables, and
+/// the child collections it may aggregate over.
+/// </summary>
+public sealed class EvaluationScope
+{
+    public IReadOnlyDictionary<string, object?> Record { get; init; }
+        = new Dictionary<string, object?>();
+
+    /// <summary>Names like <c>current_user</c>, which shadow record fields.</summary>
+    public IReadOnlyDictionary<string, object?> Variables { get; init; }
+        = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Child rows keyed by the Table field that holds them.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>> Children { get; init; }
+        = new Dictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>>(
+            StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>
 /// Evaluates a parsed expression against a record in memory — the authoritative check that
 /// runs at save time.
 ///
@@ -27,32 +46,50 @@ public static class ExpressionEvaluator
         IReadOnlyDictionary<string, object?> record,
         IReadOnlyDictionary<string, object?>? context = null)
     {
+        return EvaluateBoolean(expression, new EvaluationScope
+        {
+            Record = record,
+            Variables = context ?? new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        });
+    }
+
+    /// <summary>Convenience for building a scope that includes child collections.</summary>
+    public sealed class ScopeBuilder
+    {
+        private readonly IReadOnlyDictionary<string, object?> _record;
+        private readonly IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>> _children;
+
+        public ScopeBuilder(
+            IReadOnlyDictionary<string, object?> record,
+            IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>> children)
+        {
+            _record = record;
+            _children = children;
+        }
+
+        public EvaluationScope Build() => new() { Record = _record, Children = _children };
+    }
+
+    public static bool EvaluateBoolean(Expression expression, EvaluationScope scope)
+    {
         return expression switch
         {
-            BinaryExpression binary => EvaluateBinary(binary, record, context),
-            _ => IsTruthy(ResolveValue(expression, record, context))
+            BinaryExpression binary => EvaluateBinary(binary, scope),
+            _ => IsTruthy(ResolveValue(expression, scope))
         };
     }
 
-    private static bool EvaluateBinary(
-        BinaryExpression binary,
-        IReadOnlyDictionary<string, object?> record,
-        IReadOnlyDictionary<string, object?>? context)
+    private static bool EvaluateBinary(BinaryExpression binary, EvaluationScope scope)
     {
         switch (binary.Operator.ToLowerInvariant())
         {
             case "and":
-                return EvaluateBoolean(binary.Left, record, context)
-                       && EvaluateBoolean(binary.Right, record, context);
+                return EvaluateBoolean(binary.Left, scope) && EvaluateBoolean(binary.Right, scope);
             case "or":
-                return EvaluateBoolean(binary.Left, record, context)
-                       || EvaluateBoolean(binary.Right, record, context);
+                return EvaluateBoolean(binary.Left, scope) || EvaluateBoolean(binary.Right, scope);
         }
 
-        var left = ResolveValue(binary.Left, record, context);
-        var right = ResolveValue(binary.Right, record, context);
-
-        return Compare(binary.Operator, left, right);
+        return Compare(binary.Operator, ResolveValue(binary.Left, scope), ResolveValue(binary.Right, scope));
     }
 
     private static bool Compare(string op, object? left, object? right)
@@ -106,10 +143,7 @@ public static class ExpressionEvaluator
         return string.Compare(AsText(left), AsText(right), StringComparison.Ordinal);
     }
 
-    private static object? ResolveValue(
-        Expression expression,
-        IReadOnlyDictionary<string, object?> record,
-        IReadOnlyDictionary<string, object?>? context)
+    private static object? ResolveValue(Expression expression, EvaluationScope scope)
     {
         switch (expression)
         {
@@ -119,18 +153,66 @@ public static class ExpressionEvaluator
             case FieldExpression field:
                 // Context variables such as current_user shadow record fields, matching how
                 // the SQL compiler resolves them.
-                if (context != null && context.TryGetValue(field.FieldName, out var contextValue))
+                if (scope.Variables.TryGetValue(field.FieldName, out var contextValue))
                 {
                     return contextValue;
                 }
-                return record.TryGetValue(field.FieldName, out var value) ? Denull(value) : null;
+                return scope.Record.TryGetValue(field.FieldName, out var value) ? Denull(value) : null;
+
+            case AggregateExpression aggregate:
+                return Aggregate(aggregate, scope);
 
             case BinaryExpression nested:
-                return EvaluateBoolean(nested, record, context);
+                return EvaluateBoolean(nested, scope);
 
             default:
                 return null;
         }
+    }
+
+    /// <summary>
+    /// Folds a child collection down to one value.
+    ///
+    /// An absent collection aggregates to null rather than zero, so a rule is skipped
+    /// instead of being judged against rows nobody sent. An empty collection is different:
+    /// it genuinely sums to zero, which is what makes an emptied invoice fail a
+    /// total-matches-lines rule rather than silently pass.
+    /// </summary>
+    private static object? Aggregate(AggregateExpression aggregate, EvaluationScope scope)
+    {
+        if (!scope.Children.TryGetValue(aggregate.Collection, out var rows))
+        {
+            return null;
+        }
+
+        if (string.Equals(aggregate.Function, "count", StringComparison.OrdinalIgnoreCase))
+        {
+            return (decimal)rows.Count;
+        }
+
+        var numbers = new List<decimal>();
+        foreach (var row in rows)
+        {
+            if (aggregate.Field == null) continue;
+            if (!row.TryGetValue(aggregate.Field, out var raw)) continue;
+
+            var value = Denull(raw);
+            if (value != null && TryAsDecimal(value, out var number))
+            {
+                numbers.Add(number);
+            }
+        }
+
+        return aggregate.Function.ToLowerInvariant() switch
+        {
+            // Summing nothing is zero; taking the minimum of nothing is not a number.
+            "sum" => numbers.Count == 0 ? 0m : numbers.Sum(),
+            "min" => numbers.Count == 0 ? null : numbers.Min(),
+            "max" => numbers.Count == 0 ? null : numbers.Max(),
+            "avg" => numbers.Count == 0 ? null : numbers.Average(),
+            _ => throw new ExpressionCompilationException(
+                $"Unsupported aggregate '{aggregate.Function}'.")
+        };
     }
 
     private static object? Denull(object? value) => value is DBNull ? null : value;

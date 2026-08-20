@@ -51,7 +51,8 @@ public class RecordValidator
         IReadOnlyList<FieldDefinition> fields,
         IReadOnlyDictionary<string, object> values,
         bool isPartialUpdate,
-        Guid? existingRecordId = null)
+        Guid? existingRecordId = null,
+        IReadOnlyDictionary<string, List<Dictionary<string, object>>>? childRows = null)
     {
         var errors = new List<ValidationError>();
 
@@ -116,7 +117,7 @@ public class RecordValidator
             }
         }
 
-        errors.AddRange(EvaluateFieldExpressions(fields, values));
+        errors.AddRange(EvaluateFieldExpressions(fields, values, childRows));
 
         return errors;
     }
@@ -199,10 +200,30 @@ public class RecordValidator
     /// </summary>
     private static List<ValidationError> EvaluateFieldExpressions(
         IReadOnlyList<FieldDefinition> fields,
-        IReadOnlyDictionary<string, object> values)
+        IReadOnlyDictionary<string, object> values,
+        IReadOnlyDictionary<string, List<Dictionary<string, object>>>? childRows)
     {
         var errors = new List<ValidationError>();
         var record = values.ToDictionary(kv => kv.Key, kv => Denull(kv.Value));
+
+        // Child collections are what an aggregate rule folds over. A rule on a Table field
+        // — sum(lines.debit) == sum(lines.credit) — is how a parent asserts something about
+        // its own rows, which is otherwise inexpressible.
+        var children = new Dictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>>(
+            StringComparer.OrdinalIgnoreCase);
+
+        if (childRows != null)
+        {
+            foreach (var (collection, rows) in childRows)
+            {
+                children[collection] = rows
+                    .Select(row => (IReadOnlyDictionary<string, object?>)row
+                        .ToDictionary(kv => kv.Key, kv => Denull(kv.Value)))
+                    .ToList();
+            }
+        }
+
+        var scope = new ExpressionEvaluator.ScopeBuilder(record, children).Build();
 
         foreach (var field in fields)
         {
@@ -223,12 +244,12 @@ public class RecordValidator
             }
 
             var referenced = ExpressionSqlCompiler.ReferencedFields(ast);
-            if (referenced.Any(name => !record.TryGetValue(name, out var v) || v is null))
+            if (referenced.Any(name => !HasValue(name, record, children)))
             {
                 continue;
             }
 
-            if (!ExpressionEvaluator.EvaluateBoolean(ast, record))
+            if (!ExpressionEvaluator.EvaluateBoolean(ast, scope))
             {
                 errors.Add(new ValidationError(
                     field.FieldName, $"{field.Label} does not satisfy: {field.ValidationExpression}"));
@@ -236,6 +257,20 @@ public class RecordValidator
         }
 
         return errors;
+    }
+
+    /// <summary>
+    /// Whether a rule has enough to judge. A name is satisfied either by a present non-null
+    /// field or by a child collection that was actually sent — an empty collection counts,
+    /// since "no lines" is a real state a rule should be allowed to reject.
+    /// </summary>
+    private static bool HasValue(
+        string name,
+        IReadOnlyDictionary<string, object?> record,
+        IReadOnlyDictionary<string, IReadOnlyList<IReadOnlyDictionary<string, object?>>> children)
+    {
+        if (children.ContainsKey(name)) return true;
+        return record.TryGetValue(name, out var value) && value is not null;
     }
 
     /// <summary>

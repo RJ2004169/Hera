@@ -30,11 +30,16 @@ public class WorkflowService
 
     private readonly HeraDbContext _context;
     private readonly ChildTableService _childTables;
+    private readonly RecordValidator _validator;
 
-    public WorkflowService(HeraDbContext context, ChildTableService childTables)
+    public WorkflowService(
+        HeraDbContext context,
+        ChildTableService childTables,
+        RecordValidator validator)
     {
         _context = context;
         _childTables = childTables;
+        _validator = validator;
     }
 
     /// <summary>
@@ -216,6 +221,38 @@ public class WorkflowService
             return TransitionResult.Failed("Record not found.");
         }
 
+        // Every path that writes record data validates. This one used to be the exception:
+        // a raw INSERT that happened to be safe only because it copied data that was valid
+        // when it was first written. If a rule has been tightened since, the amendment
+        // should say so rather than quietly creating a record that breaks it.
+        var childRows = new Dictionary<string, List<Dictionary<string, object>>>(
+            StringComparer.OrdinalIgnoreCase);
+
+        var sourceChildren = await _childTables.LoadChildrenAsync(fields, recordId);
+        foreach (var (collection, rows) in sourceChildren)
+        {
+            childRows[collection] = rows
+                .Select(row => row
+                    .Where(kv => kv.Key != "id" && kv.Value != null)
+                    .ToDictionary(kv => kv.Key, kv => kv.Value!))
+                .ToList();
+        }
+
+        var errors = await _validator.ValidateAsync(
+            entity,
+            fields,
+            FlattenForValidation(source),
+            isPartialUpdate: false,
+            existingRecordId: null,
+            childRows: childRows);
+
+        if (errors.Count > 0)
+        {
+            var summary = string.Join("; ", errors.Select(e => e.Message));
+            return TransitionResult.Failed(
+                $"This record no longer satisfies current rules, so it cannot be amended: {summary}");
+        }
+
         var newId = Guid.NewGuid();
         var columns = new List<string> { "\"id\"", "\"created_at\"", "\"modified_at\"",
                                          "\"workflow_state\"", "\"amended_from\"" };
@@ -240,6 +277,14 @@ public class WorkflowService
             parameters[field.FieldName] = value;
         }
 
+        // Carry the JSONB blob across whole, so runtime-defined fields survive the copy.
+        if (source.TryGetValue("custom_data", out var customData) && customData != null)
+        {
+            columns.Add("\"custom_data\"");
+            values.Add("@custom_data::jsonb");
+            parameters["custom_data"] = customData.ToString();
+        }
+
         await using (var insert = CreateCommand(
             $"INSERT INTO \"{entity.TableName}\" ({string.Join(", ", columns)}) " +
             $"VALUES ({string.Join(", ", values)})"))
@@ -252,19 +297,12 @@ public class WorkflowService
         }
 
         // Line items are part of the document, so an amendment starts with a copy of them.
-        var children = await _childTables.LoadChildrenAsync(fields, recordId);
         foreach (var field in fields.Where(ChildTableService.IsChildTableField))
         {
-            if (!children.TryGetValue(field.FieldName, out var rows) || rows.Count == 0) continue;
+            if (!childRows.TryGetValue(field.FieldName, out var copies) || copies.Count == 0) continue;
 
             var childEntity = await _childTables.ResolveChildEntityAsync(field);
             if (childEntity == null) continue;
-
-            var copies = rows
-                .Select(row => row
-                    .Where(kv => kv.Key != "id" && kv.Value != null)
-                    .ToDictionary(kv => kv.Key, kv => kv.Value!))
-                .ToList();
 
             await _childTables.ReplaceChildrenAsync(childEntity, newId, copies);
         }
@@ -278,8 +316,14 @@ public class WorkflowService
         Guid recordId)
     {
         var columnFields = fields.Where(f => f.StorageMode == StorageMode.Column).ToList();
-        var selectList = string.Join(", ", columnFields.Select(f => $"\"{f.FieldName}\""));
-        if (selectList.Length == 0) selectList = "\"id\"";
+        var selected = columnFields.Select(f => $"\"{f.FieldName}\"").ToList();
+
+        // Every JsonbKey field lives inside this one column. Selecting only the real columns
+        // meant an amendment silently dropped every field added through the admin API — which
+        // is all of them, for any entity defined at runtime.
+        selected.Add("\"custom_data\"");
+
+        var selectList = string.Join(", ", selected);
 
         await using var command = CreateCommand(
             $"SELECT {selectList} FROM \"{entity.TableName}\" WHERE \"id\" = @id");
@@ -294,6 +338,45 @@ public class WorkflowService
             record[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
         }
         return record;
+    }
+
+    /// <summary>
+    /// Presents a stored row the way a caller would have sent it: real columns as-is, and
+    /// the JSONB blob unpacked into individual fields, so validation sees the same shape
+    /// either way.
+    /// </summary>
+    private static Dictionary<string, object> FlattenForValidation(
+        IReadOnlyDictionary<string, object?> source)
+    {
+        var flat = new Dictionary<string, object>();
+
+        foreach (var (key, value) in source)
+        {
+            if (key == "custom_data" || value == null) continue;
+            flat[key] = value;
+        }
+
+        if (source.TryGetValue("custom_data", out var raw) && raw != null)
+        {
+            try
+            {
+                var parsed = System.Text.Json.JsonSerializer
+                    .Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(raw.ToString()!);
+
+                foreach (var (key, element) in parsed ?? new())
+                {
+                    var value = JsonValueNormalizer.NormalizeValue(element);
+                    if (value is not DBNull) flat[key] = value;
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // A blob that will not parse is reported by validation as missing fields,
+                // which is the honest outcome.
+            }
+        }
+
+        return flat;
     }
 
     private DbCommand CreateCommand(string sql)
