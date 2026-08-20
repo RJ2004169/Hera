@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Hera.Core.Auth;
 using Hera.Core.Metadata;
+using Hera.Core.Permissions;
 
 namespace Hera.Infrastructure;
 
@@ -20,12 +21,16 @@ public class HeraDbContext : DbContext
     public DbSet<EntityDefinition> EntityDefinitions => Set<EntityDefinition>();
     public DbSet<FieldDefinition> FieldDefinitions => Set<FieldDefinition>();
 
+    // Permissions
+    public DbSet<PermissionRule> PermissionRules => Set<PermissionRule>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
         ConfigureAuth(modelBuilder);
         ConfigureMetadata(modelBuilder);
+        ConfigurePermissions(modelBuilder);
     }
 
     private static void ConfigureAuth(ModelBuilder modelBuilder)
@@ -108,6 +113,23 @@ public class HeraDbContext : DbContext
             entity.HasOne(e => e.EntityDefinition)
                 .WithMany(ed => ed.Fields)
                 .HasForeignKey(e => e.EntityDefinitionId);
+        });
+    }
+
+    private static void ConfigurePermissions(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<PermissionRule>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.RoleId, e.EntityDefinitionId, e.PermissionType }).IsUnique();
+            entity.Property(e => e.PermissionType).IsRequired();
+            entity.Property(e => e.GrantLevel).HasDefaultValue(GrantLevel.All);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.ModifiedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.HasOne(e => e.Role)
+                .WithMany()
+                .HasForeignKey(e => e.RoleId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

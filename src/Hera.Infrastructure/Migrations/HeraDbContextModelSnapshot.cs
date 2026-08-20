@@ -276,6 +276,44 @@ namespace Hera.Infrastructure.Migrations
                     b.ToTable("Modules");
                 });
 
+            modelBuilder.Entity("Hera.Core.Permissions.PermissionRule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<Guid?>("EntityDefinitionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("GrantLevel")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(2);
+
+                    b.Property<DateTime>("ModifiedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<int>("PermissionType")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("RoleId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RoleId", "EntityDefinitionId", "PermissionType")
+                        .IsUnique();
+
+                    b.ToTable("PermissionRules");
+                });
+
             modelBuilder.Entity("Hera.Core.Auth.UserRole", b =>
                 {
                     b.HasOne("Hera.Core.Auth.Role", "Role")
@@ -315,6 +353,17 @@ namespace Hera.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("EntityDefinition");
+                });
+
+            modelBuilder.Entity("Hera.Core.Permissions.PermissionRule", b =>
+                {
+                    b.HasOne("Hera.Core.Auth.Role", "Role")
+                        .WithMany()
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Role");
                 });
 
             modelBuilder.Entity("Hera.Core.Auth.User", b =>

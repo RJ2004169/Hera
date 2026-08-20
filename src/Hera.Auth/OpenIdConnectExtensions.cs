@@ -8,6 +8,8 @@ public static class OpenIdConnectExtensions
 {
     public static IServiceCollection AddHeraOpenIddict(this IServiceCollection services)
     {
+        services.AddAuthentication();
+
         services.AddOpenIddict()
             .AddServer(options =>
             {

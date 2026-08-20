@@ -10,11 +10,46 @@ namespace Hera.API.Controllers;
 public class DataController : ControllerBase
 {
     private readonly HeraDbContext _context;
+    private readonly IPermissionService _permissionService;
 
-    public DataController(HeraDbContext context)
+    public DataController(HeraDbContext context, IPermissionService permissionService)
     {
         _context = context;
+        _permissionService = permissionService;
     }
+
+    private Guid? GetUserId()
+    {
+        var authHeader = Request.Headers.Authorization.ToString();
+        if (string.IsNullOrEmpty(authHeader) || !authHeader.StartsWith("Bearer "))
+            return null;
+
+        var token = authHeader.Substring("Bearer ".Length);
+        try
+        {
+            var decodedBytes = Convert.FromBase64String(token);
+            var decodedToken = System.Text.Encoding.UTF8.GetString(decodedBytes);
+            var claims = decodedToken.Split('|');
+
+            foreach (var claim in claims)
+            {
+                if (claim.StartsWith("sub="))
+                {
+                    var subValue = claim.Substring("sub=".Length);
+                    if (Guid.TryParse(subValue, out var userId))
+                        return userId;
+                }
+            }
+        }
+        catch
+        {
+            // Invalid token format
+        }
+
+        return null;
+    }
+
+    private IActionResult DenyAccess() => StatusCode(403, new { error = "Access denied" });
 
     /// <summary>
     /// GET /api/v1/data/{entity}
@@ -32,6 +67,10 @@ public class DataController : ControllerBase
     {
         try
         {
+            var userId = GetUserId();
+            if (userId == null)
+                return Unauthorized(new { error = "User ID not found in token" });
+
             // Load entity definition
             var entityDef = await _context.EntityDefinitions
                 .Include(e => e.Fields)
@@ -40,6 +79,12 @@ public class DataController : ControllerBase
             if (entityDef == null)
             {
                 return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            // Check permission
+            if (!await _permissionService.CanRead(userId.Value, entity))
+            {
+                return DenyAccess();
             }
 
             // Build query
@@ -138,6 +183,10 @@ public class DataController : ControllerBase
     {
         try
         {
+            var userId = GetUserId();
+            if (userId == null)
+                return Unauthorized(new { error = "User ID not found in token" });
+
             var entityDef = await _context.EntityDefinitions
                 .Include(e => e.Fields)
                 .FirstOrDefaultAsync(e => e.Name == entity);
@@ -145,6 +194,12 @@ public class DataController : ControllerBase
             if (entityDef == null)
             {
                 return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            // Check permission
+            if (!await _permissionService.CanRead(userId.Value, entity))
+            {
+                return DenyAccess();
             }
 
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
@@ -197,6 +252,10 @@ public class DataController : ControllerBase
     {
         try
         {
+            var userId = GetUserId();
+            if (userId == null)
+                return Unauthorized(new { error = "User ID not found in token" });
+
             var entityDef = await _context.EntityDefinitions
                 .Include(e => e.Fields)
                 .FirstOrDefaultAsync(e => e.Name == entity);
@@ -204,6 +263,12 @@ public class DataController : ControllerBase
             if (entityDef == null)
             {
                 return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            // Check permission
+            if (!await _permissionService.CanCreate(userId.Value, entity))
+            {
+                return DenyAccess();
             }
 
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
@@ -242,6 +307,10 @@ public class DataController : ControllerBase
     {
         try
         {
+            var userId = GetUserId();
+            if (userId == null)
+                return Unauthorized(new { error = "User ID not found in token" });
+
             var entityDef = await _context.EntityDefinitions
                 .Include(e => e.Fields)
                 .FirstOrDefaultAsync(e => e.Name == entity);
@@ -249,6 +318,12 @@ public class DataController : ControllerBase
             if (entityDef == null)
             {
                 return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            // Check permission
+            if (!await _permissionService.CanWrite(userId.Value, entity))
+            {
+                return DenyAccess();
             }
 
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
@@ -287,12 +362,22 @@ public class DataController : ControllerBase
     {
         try
         {
+            var userId = GetUserId();
+            if (userId == null)
+                return Unauthorized(new { error = "User ID not found in token" });
+
             var entityDef = await _context.EntityDefinitions
                 .FirstOrDefaultAsync(e => e.Name == entity);
 
             if (entityDef == null)
             {
                 return NotFound(new { error = $"Entity '{entity}' not found" });
+            }
+
+            // Check permission
+            if (!await _permissionService.CanDelete(userId.Value, entity))
+            {
+                return DenyAccess();
             }
 
             var queryBuilder = new QueryBuilder(entityDef, new());

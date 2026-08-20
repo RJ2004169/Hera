@@ -4,7 +4,8 @@
       "Bash(ls -la \"c:\\\\Claude Code\\\\\" | head -20)",
       "Read(//c//**)",
       "PowerShell(dotnet --version)",
-      "PowerShell(docker --version)"
+      "PowerShell(docker --version)",
+      "Bash(Start-Sleep -Seconds 5)"
     ]
   }
 }

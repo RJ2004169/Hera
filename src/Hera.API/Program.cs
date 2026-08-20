@@ -2,6 +2,7 @@ using Hera.Infrastructure;
 using Hera.Infrastructure.Services;
 using Hera.Core.Auth;
 using Hera.Core.Metadata;
+using Hera.Core.Permissions;
 using Hera.Auth;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Cryptography;
@@ -20,6 +21,7 @@ builder.Services.AddOpenApi();
 builder.Services.AddControllers();
 builder.Services.AddHeraOpenIddict();
 builder.Services.AddScoped<TableGenerationService>();
+builder.Services.AddScoped<IPermissionService, PermissionService>();
 
 var app = builder.Build();
 
@@ -39,6 +41,8 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapControllers();
 
 // Health check endpoint
@@ -51,23 +55,24 @@ app.Run();
 // Seed function
 async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGenService)
 {
-    var rolesExist = await context.Roles.AnyAsync();
-    var modulesExist = await context.Modules.AnyAsync();
-
-    if (rolesExist && modulesExist)
-        return; // Already fully seeded
-
-    // Create default roles (if not already done)
-    if (!rolesExist)
+    // Create roles if they don't exist
+    var adminRoleExists = await context.Roles.AnyAsync(r => r.Name == "Admin");
+    if (!adminRoleExists)
     {
         var adminRole = new Role { Id = Guid.NewGuid(), Name = "Admin", IsSystem = true };
         var userRole = new Role { Id = Guid.NewGuid(), Name = "User", IsSystem = true };
+        var guestRole = new Role { Id = Guid.NewGuid(), Name = "Guest", IsSystem = true };
 
         context.Roles.Add(adminRole);
         context.Roles.Add(userRole);
+        context.Roles.Add(guestRole);
         await context.SaveChangesAsync();
+    }
 
-        // Create test admin user
+    // Create users if they don't exist
+    var adminUserExists = await context.Users.AnyAsync(u => u.Email == "admin@hera.local");
+    if (!adminUserExists)
+    {
         var adminUser = new User
         {
             Id = Guid.NewGuid(),
@@ -78,14 +83,45 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             ModifiedAt = DateTime.UtcNow
         };
 
+        var testUser = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "user@hera.local",
+            PasswordHash = HashPassword("user123"),
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow,
+            ModifiedAt = DateTime.UtcNow
+        };
+
+        var guestUser = new User
+        {
+            Id = Guid.NewGuid(),
+            Email = "guest@hera.local",
+            PasswordHash = HashPassword("guest123"),
+            IsActive = true,
+            CreatedAt = DateTime.UtcNow,
+            ModifiedAt = DateTime.UtcNow
+        };
+
         context.Users.Add(adminUser);
+        context.Users.Add(testUser);
+        context.Users.Add(guestUser);
         await context.SaveChangesAsync();
 
-        // Assign admin role
+        // Assign roles to users
         var adminRoleId = context.Roles.First(r => r.Name == "Admin").Id;
+        var userRoleId = context.Roles.First(r => r.Name == "User").Id;
+        var guestRoleId = context.Roles.First(r => r.Name == "Guest").Id;
+
         context.UserRoles.Add(new UserRole { UserId = adminUser.Id, RoleId = adminRoleId });
+        context.UserRoles.Add(new UserRole { UserId = testUser.Id, RoleId = userRoleId });
+        context.UserRoles.Add(new UserRole { UserId = guestUser.Id, RoleId = guestRoleId });
         await context.SaveChangesAsync();
     }
+
+    var modulesExist = await context.Modules.AnyAsync();
+    if (modulesExist)
+        return; // Rest of seeding already done
 
     // Create test module
     var testModule = new Module
@@ -182,6 +218,46 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
 
     // Generate the table
     await tableGenService.CreateTableAsync(contactEntity);
+
+    // Seed permissions (if not already done)
+    var permissionsExist = await context.PermissionRules.AnyAsync();
+    if (!permissionsExist)
+    {
+        var adminRoleId = context.Roles.First(r => r.Name == "Admin").Id;
+        var userRoleId = context.Roles.First(r => r.Name == "User").Id;
+        var guestRoleId = context.Roles.First(r => r.Name == "Guest").Id;
+        var contactEntityId = contactEntity.Id;
+
+        // Admin: all permissions on all entities (null entity = all)
+        var adminPerms = new[]
+        {
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Read },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Write },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Create },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Delete },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = adminRoleId, EntityDefinitionId = null, PermissionType = PermissionType.Submit },
+        };
+
+        // User: Read/Create/Write on contact only, no Delete/Submit
+        var userPerms = new[]
+        {
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = contactEntityId, PermissionType = PermissionType.Read },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = contactEntityId, PermissionType = PermissionType.Write },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = contactEntityId, PermissionType = PermissionType.Create },
+        };
+
+        // Guest: Read-only on contact
+        var guestPerms = new[]
+        {
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = guestRoleId, EntityDefinitionId = contactEntityId, PermissionType = PermissionType.Read },
+        };
+
+        foreach (var perm in adminPerms.Concat(userPerms).Concat(guestPerms))
+        {
+            context.PermissionRules.Add(perm);
+        }
+        await context.SaveChangesAsync();
+    }
 }
 
 string HashPassword(string password)
