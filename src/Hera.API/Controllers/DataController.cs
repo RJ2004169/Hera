@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Hera.Infrastructure;
 using Hera.Infrastructure.Services;
 using System.Text.Json;
+using Hera.Core.Expressions;
 
 namespace Hera.API.Controllers;
 
@@ -150,6 +151,8 @@ public class DataController : ControllerBase
                 queryBuilder.Limit(limit.Value);
             }
 
+            queryBuilder.WithCursor(cursor);
+
             // Execute query
             var (sql, parameters) = queryBuilder.BuildSelectQuery();
             var connection = _context.Database.GetDbConnection();
@@ -188,22 +191,34 @@ public class DataController : ControllerBase
                         records.Add(record);
                     }
 
-                    // Check if there are more (we limited by +1)
-                    var hasMore = records.Count > (limit ?? 20);
+                    // The query asked for one row beyond the page so the extra row's
+                    // presence answers "is there a next page?" without a COUNT.
+                    var pageSize = queryBuilder.EffectiveLimit;
+                    var hasMore = records.Count > pageSize;
                     if (hasMore)
                     {
-                        records = records.Take(limit ?? 20).ToList();
+                        records = records.Take(pageSize).ToList();
                     }
+
+                    var nextCursor = hasMore && records.Count > 0
+                        ? queryBuilder.BuildCursorFor(records[^1])
+                        : null;
 
                     return Ok(new
                     {
                         entity,
                         count = records.Count,
                         hasMore,
+                        nextCursor,
                         records
                     });
                 }
             }
+        }
+        catch (ExpressionCompilationException ex)
+        {
+            // A bad filter, sort, or field list is a client error, not a server fault.
+            return BadRequest(new { error = ex.Message });
         }
         catch (Exception ex)
         {
@@ -274,6 +289,11 @@ public class DataController : ControllerBase
                 }
             }
         }
+        catch (ExpressionCompilationException ex)
+        {
+            // A bad filter, sort, or field list is a client error, not a server fault.
+            return BadRequest(new { error = ex.Message });
+        }
         catch (Exception ex)
         {
             return StatusCode(500, new { error = ex.Message });
@@ -328,6 +348,11 @@ public class DataController : ControllerBase
                 var newId = await command.ExecuteScalarAsync();
                 return Created($"/api/v1/data/{entity}/{newId}", new { id = newId });
             }
+        }
+        catch (ExpressionCompilationException ex)
+        {
+            // A bad filter, sort, or field list is a client error, not a server fault.
+            return BadRequest(new { error = ex.Message });
         }
         catch (Exception ex)
         {
@@ -384,6 +409,11 @@ public class DataController : ControllerBase
                 return Ok(new { id, updated = true });
             }
         }
+        catch (ExpressionCompilationException ex)
+        {
+            // A bad filter, sort, or field list is a client error, not a server fault.
+            return BadRequest(new { error = ex.Message });
+        }
         catch (Exception ex)
         {
             return StatusCode(500, new { error = ex.Message });
@@ -437,6 +467,11 @@ public class DataController : ControllerBase
                 var rowsDeleted = await command.ExecuteNonQueryAsync();
                 return Ok(new { id, deleted = rowsDeleted > 0 });
             }
+        }
+        catch (ExpressionCompilationException ex)
+        {
+            // A bad filter, sort, or field list is a client error, not a server fault.
+            return BadRequest(new { error = ex.Message });
         }
         catch (Exception ex)
         {

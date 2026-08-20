@@ -75,6 +75,16 @@ The same grammar compiles to four targets:
   - Recursive descent parser
   - Produces AST: `Expression` tree with `BinaryExpression`, `LiteralExpression`, `FieldExpression`
 
+- **SQL compiler:** `ExpressionSqlCompiler` — target 1 (client-supplied API filters) is built;
+  the same class is what target 3 (row-level permission predicates) will reuse.
+  - Emits a parameterised WHERE fragment; literals are always bound, never inlined
+  - Resolves every identifier against the entity's `FieldDefinition`s, rejecting unknown
+    fields, so an expression cannot name an arbitrary column
+  - Routes `StorageMode.JsonbKey` fields to `custom_data->>'name'`, adding a cast for
+    numeric, date, and boolean types so they don't compare as text
+  - Coerces literals to the CLR type of their field, so the driver binds the right SQL type
+  - Covered by `tests/Hera.Core.Tests/ExpressionSqlCompilerTests.cs`
+
 ---
 
 ## Phase 10 Optimizations (Future)

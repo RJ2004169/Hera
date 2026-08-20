@@ -103,3 +103,35 @@ GET {{baseUrl}}/Metadata/entities
 
 ### List Generated Tables
 GET {{baseUrl}}/Metadata/tables
+
+### =====================================
+### QUERY PARAMS (filter / sort / paging)
+### =====================================
+
+### Filter — exact match
+GET {{baseUrl}}/api/v1/data/contact?filter=first_name=='Alice'
+Authorization: Bearer {{token}}
+
+### Filter — combined with and/or, and parentheses
+GET {{baseUrl}}/api/v1/data/contact?filter=(first_name=='Alice' or first_name=='Bob') and last_name=='Test'
+Authorization: Bearer {{token}}
+
+### Filter — on a JSONB-stored field (phone lives in custom_data)
+GET {{baseUrl}}/api/v1/data/contact?filter=phone=='555-1234'
+Authorization: Bearer {{token}}
+
+### Sort descending, with an explicit field list
+GET {{baseUrl}}/api/v1/data/contact?sort=-first_name&fields=first_name,email
+Authorization: Bearer {{token}}
+
+### First page. Copy nextCursor from the response into the request below.
+GET {{baseUrl}}/api/v1/data/contact?limit=2
+Authorization: Bearer {{token}}
+
+### Next page — paste the nextCursor value here
+GET {{baseUrl}}/api/v1/data/contact?limit=2&cursor=PASTE_NEXT_CURSOR_HERE
+Authorization: Bearer {{token}}
+
+### Rejected: unknown field returns 400 rather than being interpolated into SQL
+GET {{baseUrl}}/api/v1/data/contact?filter=nope=='x'
+Authorization: Bearer {{token}}
