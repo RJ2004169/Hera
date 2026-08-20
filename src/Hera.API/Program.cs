@@ -55,22 +55,38 @@ app.Run();
 // Seed function
 async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGenService)
 {
-    // Create roles if they don't exist
+    // Create roles if they don't exist (individually, not as a group)
     var adminRoleExists = await context.Roles.AnyAsync(r => r.Name == "Admin");
+    var userRoleExists = await context.Roles.AnyAsync(r => r.Name == "User");
+    var guestRoleExists = await context.Roles.AnyAsync(r => r.Name == "Guest");
+
     if (!adminRoleExists)
     {
-        var adminRole = new Role { Id = Guid.NewGuid(), Name = "Admin", IsSystem = true };
-        var userRole = new Role { Id = Guid.NewGuid(), Name = "User", IsSystem = true };
-        var guestRole = new Role { Id = Guid.NewGuid(), Name = "Guest", IsSystem = true };
-
-        context.Roles.Add(adminRole);
-        context.Roles.Add(userRole);
-        context.Roles.Add(guestRole);
+        context.Roles.Add(new Role { Id = Guid.NewGuid(), Name = "Admin", IsSystem = true });
         await context.SaveChangesAsync();
     }
 
-    // Create users if they don't exist
+    if (!userRoleExists)
+    {
+        context.Roles.Add(new Role { Id = Guid.NewGuid(), Name = "User", IsSystem = true });
+        await context.SaveChangesAsync();
+    }
+
+    if (!guestRoleExists)
+    {
+        context.Roles.Add(new Role { Id = Guid.NewGuid(), Name = "Guest", IsSystem = true });
+        await context.SaveChangesAsync();
+    }
+
+    // Create users if they don't exist (individually, not as a group)
     var adminUserExists = await context.Users.AnyAsync(u => u.Email == "admin@hera.local");
+    var testUserExists = await context.Users.AnyAsync(u => u.Email == "user@hera.local");
+    var guestUserExists = await context.Users.AnyAsync(u => u.Email == "guest@hera.local");
+
+    var adminRoleId = (await context.Roles.FirstAsync(r => r.Name == "Admin")).Id;
+    var userRoleId = (await context.Roles.FirstAsync(r => r.Name == "User")).Id;
+    var guestRoleId = (await context.Roles.FirstAsync(r => r.Name == "Guest")).Id;
+
     if (!adminUserExists)
     {
         var adminUser = new User
@@ -82,7 +98,14 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             CreatedAt = DateTime.UtcNow,
             ModifiedAt = DateTime.UtcNow
         };
+        context.Users.Add(adminUser);
+        await context.SaveChangesAsync();
+        context.UserRoles.Add(new UserRole { UserId = adminUser.Id, RoleId = adminRoleId });
+        await context.SaveChangesAsync();
+    }
 
+    if (!testUserExists)
+    {
         var testUser = new User
         {
             Id = Guid.NewGuid(),
@@ -92,7 +115,14 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             CreatedAt = DateTime.UtcNow,
             ModifiedAt = DateTime.UtcNow
         };
+        context.Users.Add(testUser);
+        await context.SaveChangesAsync();
+        context.UserRoles.Add(new UserRole { UserId = testUser.Id, RoleId = userRoleId });
+        await context.SaveChangesAsync();
+    }
 
+    if (!guestUserExists)
+    {
         var guestUser = new User
         {
             Id = Guid.NewGuid(),
@@ -102,19 +132,8 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             CreatedAt = DateTime.UtcNow,
             ModifiedAt = DateTime.UtcNow
         };
-
-        context.Users.Add(adminUser);
-        context.Users.Add(testUser);
         context.Users.Add(guestUser);
         await context.SaveChangesAsync();
-
-        // Assign roles to users
-        var adminRoleId = context.Roles.First(r => r.Name == "Admin").Id;
-        var userRoleId = context.Roles.First(r => r.Name == "User").Id;
-        var guestRoleId = context.Roles.First(r => r.Name == "Guest").Id;
-
-        context.UserRoles.Add(new UserRole { UserId = adminUser.Id, RoleId = adminRoleId });
-        context.UserRoles.Add(new UserRole { UserId = testUser.Id, RoleId = userRoleId });
         context.UserRoles.Add(new UserRole { UserId = guestUser.Id, RoleId = guestRoleId });
         await context.SaveChangesAsync();
     }
@@ -223,9 +242,7 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
     var permissionsExist = await context.PermissionRules.AnyAsync();
     if (!permissionsExist)
     {
-        var adminRoleId = context.Roles.First(r => r.Name == "Admin").Id;
-        var userRoleId = context.Roles.First(r => r.Name == "User").Id;
-        var guestRoleId = context.Roles.First(r => r.Name == "Guest").Id;
+        // Use the role IDs we already fetched
         var contactEntityId = contactEntity.Id;
 
         // Admin: all permissions on all entities (null entity = all)
