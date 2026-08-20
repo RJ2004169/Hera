@@ -20,6 +20,7 @@
     <ProjectReference Include="..\Hera.Core\Hera.Core.csproj" />
     <ProjectReference Include="..\Hera.Infrastructure\Hera.Infrastructure.csproj" />
     <ProjectReference Include="..\Hera.Auth\Hera.Auth.csproj" />
+    <ProjectReference Include="..\Hera.Modules.Accounting\Hera.Modules.Accounting.csproj" />
   </ItemGroup>
 
 </Project>

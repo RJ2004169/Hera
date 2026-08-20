@@ -1,5 +1,4 @@
 using Hera.Infrastructure;
-using Hera.Infrastructure.Modules;
 using Hera.Infrastructure.Services;
 using Hera.Core.Permissions;
 using Microsoft.AspNetCore.Authorization;
@@ -8,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 
-namespace Hera.API.Controllers;
+namespace Hera.Modules.Accounting;
 
 /// <summary>
 /// Reports over the general ledger.

@@ -4,6 +4,7 @@ using Hera.Core.Auth;
 using Hera.Core.Metadata;
 using Hera.Core.Permissions;
 using Hera.Auth;
+using Hera.Modules.Accounting;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Cryptography;
 
@@ -37,6 +38,8 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 builder.Services.AddControllers()
+    // A module owns its own endpoints, which live in its assembly rather than this one.
+    .AddApplicationPart(typeof(AccountingController).Assembly)
     .AddJsonOptions(options =>
     {
         // Accept and emit enums as their names. Numeric enum values in an API are a
@@ -56,8 +59,8 @@ builder.Services.AddScoped<RecordValidator>();
 builder.Services.AddScoped<WorkflowService>();
 builder.Services.AddScoped<MetadataService>();
 builder.Services.AddScoped<TreeService>();
-builder.Services.AddScoped<Hera.Infrastructure.Modules.AccountingModule>();
-builder.Services.AddScoped<Hera.Infrastructure.Modules.GlPostingService>();
+// Modules register themselves. The host names the module and nothing else about it.
+builder.Services.AddAccountingModule();
 
 builder.Services.AddCors(options =>
 {
@@ -83,11 +86,9 @@ using (var scope = app.Services.CreateScope())
 
     // Accounting defines itself through MetadataService, exactly as the admin UI would.
     // Installing it here rather than seeding tables directly is what keeps the claim honest.
-    var accounting = scope.ServiceProvider
-        .GetRequiredService<Hera.Infrastructure.Modules.AccountingModule>();
+    var accounting = scope.ServiceProvider.GetRequiredService<AccountingModule>();
     await accounting.InstallAsync();
 
-    await GrantAccountingPermissions(dbContext);
 }
 
 // Configure the HTTP request pipeline
@@ -561,51 +562,6 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
         }
         await context.SaveChangesAsync();
     }
-}
-
-/// <summary>
-/// Admin already holds every permission across all entities, so it needs nothing here. The
-/// User role gets day-to-day ledger work: read, create, and submit entries, but not cancel
-/// them and not redefine the chart.
-/// </summary>
-async Task GrantAccountingPermissions(HeraDbContext context)
-{
-    var userRole = await context.Roles.FirstOrDefaultAsync(r => r.Name == "User");
-    if (userRole == null) return;
-
-    var entities = await context.EntityDefinitions
-        .Where(e => e.Name == "gl_entry" || e.Name == "gl_account" || e.Name == "fiscal_period")
-        .ToListAsync();
-
-    foreach (var entity in entities)
-    {
-        var wanted = entity.Name == "gl_entry"
-            ? new[] { PermissionType.Read, PermissionType.Write, PermissionType.Create, PermissionType.Submit }
-            : new[] { PermissionType.Read };
-
-        foreach (var permission in wanted)
-        {
-            var exists = await context.PermissionRules.AnyAsync(r =>
-                r.RoleId == userRole.Id
-                && r.EntityDefinitionId == entity.Id
-                && r.FieldDefinitionId == null
-                && r.PermissionType == permission);
-
-            if (exists) continue;
-
-            context.PermissionRules.Add(new PermissionRule
-            {
-                Id = Guid.NewGuid(),
-                RoleId = userRole.Id,
-                EntityDefinitionId = entity.Id,
-                PermissionType = permission,
-                CreatedAt = DateTime.UtcNow,
-                ModifiedAt = DateTime.UtcNow
-            });
-        }
-    }
-
-    await context.SaveChangesAsync();
 }
 
 string HashPassword(string password)

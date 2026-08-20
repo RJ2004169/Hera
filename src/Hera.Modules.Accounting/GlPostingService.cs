@@ -1,10 +1,11 @@
+using Hera.Infrastructure;
 using System.Data.Common;
 using Hera.Core.Expressions;
 using Hera.Core.Metadata;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
-namespace Hera.Infrastructure.Modules;
+namespace Hera.Modules.Accounting;
 
 /// <summary>One account's side of the trial balance.</summary>
 public record TrialBalanceRow(

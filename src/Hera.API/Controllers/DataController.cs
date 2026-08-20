@@ -24,7 +24,8 @@ public class DataController : ControllerBase
     private readonly RecordValidator _validator;
     private readonly WorkflowService _workflow;
     private readonly TreeService _tree;
-    private readonly Hera.Infrastructure.Modules.GlPostingService _glPosting;
+    // Modules contribute checks; the engine runs them without knowing what they are for.
+    private readonly IEnumerable<ITransitionGuard> _transitionGuards;
 
     public DataController(
         HeraDbContext context,
@@ -33,7 +34,7 @@ public class DataController : ControllerBase
         RecordValidator validator,
         WorkflowService workflow,
         TreeService tree,
-        Hera.Infrastructure.Modules.GlPostingService glPosting)
+        IEnumerable<ITransitionGuard> transitionGuards)
     {
         _context = context;
         _permissionService = permissionService;
@@ -41,7 +42,7 @@ public class DataController : ControllerBase
         _validator = validator;
         _workflow = workflow;
         _tree = tree;
-        _glPosting = glPosting;
+        _transitionGuards = transitionGuards;
     }
 
     /// <summary>
@@ -945,18 +946,23 @@ public class DataController : ControllerBase
                 return DenyAccess();
             }
 
-            // Posting rules that depend on a linked record — the account not being a group,
-            // the period being open — cannot be written as field rules, because the grammar
-            // has no way to reach through a Link. They are checked here, at the moment an
-            // entry actually becomes part of the books.
-            if (entityDef.Name == "gl_entry"
-                && string.Equals(transitionName, "submit", StringComparison.OrdinalIgnoreCase))
+            // Modules may refuse a transition for reasons the engine cannot express — a rule
+            // depending on a linked record, say. Every applicable guard runs and every problem
+            // is collected, so someone fixing a record sees the whole list rather than one
+            // problem per attempt.
+            var blockers = new List<string>();
+            foreach (var guard in _transitionGuards.Where(g => g.AppliesTo(entityDef, transitionName)))
             {
-                var problems = await _glPosting.CheckPostableAsync(id);
-                if (problems.Count > 0)
+                blockers.AddRange(await guard.CheckAsync(entityDef, id));
+            }
+
+            if (blockers.Count > 0)
+            {
+                return BadRequest(new
                 {
-                    return BadRequest(new { error = "This entry cannot be posted", problems });
-                }
+                    error = $"This record cannot be {transitionName}ted",
+                    problems = blockers
+                });
             }
 
             await using var dbTransaction = await _context.Database.BeginTransactionAsync();

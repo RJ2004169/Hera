@@ -1,8 +1,10 @@
+using Hera.Infrastructure;
 using Hera.Core.Metadata;
+using Hera.Core.Permissions;
 using Hera.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 
-namespace Hera.Infrastructure.Modules;
+namespace Hera.Modules.Accounting;
 
 /// <summary>
 /// The Accounting module, defined through the low-code layer rather than as hand-written
@@ -16,6 +18,11 @@ namespace Hera.Infrastructure.Modules;
 /// </summary>
 public class AccountingModule
 {
+    public const string Account = "gl_account";
+    public const string FiscalPeriod = "fiscal_period";
+    public const string JournalEntry = "gl_entry";
+    public const string JournalLine = "gl_entry_line";
+
     private readonly HeraDbContext _context;
     private readonly MetadataService _metadata;
 
@@ -37,6 +44,62 @@ public class AccountingModule
         await CreateAccountAsync(module.Id);
         await CreateFiscalPeriodAsync(module.Id);
         await CreateJournalAsync(module.Id);
+        await GrantDefaultPermissionsAsync();
+    }
+
+    /// <summary>
+    /// The access a module expects out of the box. It belongs here rather than in the host's
+    /// seed: a module that needs the application to know which permissions it requires is not
+    /// really separable.
+    ///
+    /// Admin already holds everything across all entities. The User role gets day-to-day
+    /// ledger work — read, create, and submit entries — but not cancel them, and not redefine
+    /// the chart.
+    /// </summary>
+    private async Task GrantDefaultPermissionsAsync()
+    {
+        var userRole = await _context.Roles.FirstOrDefaultAsync(r => r.Name == "User");
+        if (userRole == null) return;
+
+        var wanted = new Dictionary<string, PermissionType[]>
+        {
+            [JournalEntry] = new[]
+            {
+                PermissionType.Read, PermissionType.Write,
+                PermissionType.Create, PermissionType.Submit
+            },
+            [Account] = new[] { PermissionType.Read },
+            [FiscalPeriod] = new[] { PermissionType.Read }
+        };
+
+        foreach (var (entityName, permissions) in wanted)
+        {
+            var entity = await _context.EntityDefinitions.FirstOrDefaultAsync(e => e.Name == entityName);
+            if (entity == null) continue;
+
+            foreach (var permission in permissions)
+            {
+                var exists = await _context.PermissionRules.AnyAsync(r =>
+                    r.RoleId == userRole.Id
+                    && r.EntityDefinitionId == entity.Id
+                    && r.FieldDefinitionId == null
+                    && r.PermissionType == permission);
+
+                if (exists) continue;
+
+                _context.PermissionRules.Add(new PermissionRule
+                {
+                    Id = Guid.NewGuid(),
+                    RoleId = userRole.Id,
+                    EntityDefinitionId = entity.Id,
+                    PermissionType = permission,
+                    CreatedAt = DateTime.UtcNow,
+                    ModifiedAt = DateTime.UtcNow
+                });
+            }
+        }
+
+        await _context.SaveChangesAsync();
     }
 
     private async Task<Module> EnsureModuleAsync()
