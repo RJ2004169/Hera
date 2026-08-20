@@ -92,6 +92,12 @@ public class QueryBuilder
         {
             throw new ExpressionCompilationException($"Unknown field '{fieldName}'.");
         }
+
+        if (_fieldLookup.TryGetValue(fieldName, out var field) && field.FieldType == FieldType.Table)
+        {
+            throw new ExpressionCompilationException(
+                $"'{fieldName}' is a child table and cannot be filtered or sorted on.");
+        }
     }
 
     public QueryBuilder SelectFields(List<string>? fieldNames)
@@ -99,7 +105,7 @@ public class QueryBuilder
         if (fieldNames == null || fieldNames.Count == 0)
         {
             _selectedFields.AddRange(_fields
-                .Where(f => f.InListView && IsReadable(f.FieldName))
+                .Where(f => f.InListView && f.FieldType != FieldType.Table && IsReadable(f.FieldName))
                 .Select(f => f.FieldName));
         }
         else
@@ -226,6 +232,12 @@ public class QueryBuilder
         return (sql.ToString(), _parameters);
     }
 
+    /// <summary>
+    /// The SELECT list alone, for callers that supply their own FROM and WHERE — child-row
+    /// reads, which are keyed by parent rather than by id.
+    /// </summary>
+    public string BuildChildSelectColumns() => BuildColumnList();
+
     public (string Sql, Dictionary<string, object> Parameters) BuildSelectByIdQuery(Guid id)
     {
         _parameters["id"] = id;
@@ -233,7 +245,15 @@ public class QueryBuilder
         return (sql, _parameters);
     }
 
-    public (string Sql, Dictionary<string, object> Parameters) BuildInsertQuery(Dictionary<string, object> values)
+    /// <summary>
+    /// Builds an INSERT. <paramref name="parentId"/> and <paramref name="idx"/> are supplied
+    /// when inserting a child-table row, which is owned by a parent record and ordered
+    /// within it.
+    /// </summary>
+    public (string Sql, Dictionary<string, object> Parameters) BuildInsertQuery(
+        Dictionary<string, object> values,
+        Guid? parentId = null,
+        int? idx = null)
     {
         var sql = new StringBuilder();
         var columns = new List<string> { "id", "created_at", "modified_at" };
@@ -243,12 +263,23 @@ public class QueryBuilder
         _parameters["created_at"] = DateTime.UtcNow;
         _parameters["modified_at"] = DateTime.UtcNow;
 
+        if (parentId.HasValue)
+        {
+            columns.Add("\"parent_id\"");
+            paramNames.Add("@parent_id");
+            _parameters["parent_id"] = parentId.Value;
+
+            columns.Add("\"idx\"");
+            paramNames.Add("@idx");
+            _parameters["idx"] = idx ?? 0;
+        }
+
         // JsonbKey fields live inside custom_data, not as columns of their own.
         var jsonbValues = new Dictionary<string, object?>();
         foreach (var (key, value) in values)
         {
             var field = _fields.FirstOrDefault(f => f.FieldName == key);
-            if (field == null) continue;
+            if (field == null || field.FieldType == FieldType.Table) continue;
 
             if (field.StorageMode == StorageMode.JsonbKey)
             {
@@ -259,7 +290,7 @@ public class QueryBuilder
             columns.Add($"\"{key}\"");
             var paramName = $"@{key}";
             paramNames.Add(paramName);
-            _parameters[paramName] = value ?? DBNull.Value;
+            _parameters[paramName] = CoerceForColumn(field, value);
         }
 
         if (jsonbValues.Count > 0)
@@ -286,7 +317,7 @@ public class QueryBuilder
         foreach (var (key, value) in values)
         {
             var field = _fields.FirstOrDefault(f => f.FieldName == key);
-            if (field == null) continue;
+            if (field == null || field.FieldType == FieldType.Table) continue;
 
             if (field.StorageMode == StorageMode.JsonbKey)
             {
@@ -296,7 +327,7 @@ public class QueryBuilder
 
             var paramName = $"@{key}";
             setClauses.Add($"\"{key}\" = {paramName}");
-            _parameters[paramName] = value ?? DBNull.Value;
+            _parameters[paramName] = CoerceForColumn(field, value);
         }
 
         if (jsonbValues.Count > 0)
@@ -351,6 +382,42 @@ public class QueryBuilder
         }
 
         return $"(({seek}) OR ({column} = {paramName} AND {BuildKeysetPredicate(keys, index + 1)}))";
+    }
+
+    /// <summary>
+    /// Converts an incoming value to the CLR type its column expects.
+    ///
+    /// JSON gives us strings and numbers; Postgres columns are uuid, date, numeric, and so
+    /// on. Npgsql binds by CLR type, so a Link arriving as a string is offered to a uuid
+    /// column as text and the insert fails. Only Column-mode fields need this — JSONB keeps
+    /// values in their JSON-native shape.
+    /// </summary>
+    private static object CoerceForColumn(FieldDefinition field, object? value)
+    {
+        if (value is null or DBNull) return DBNull.Value;
+
+        if (value is string text && string.IsNullOrWhiteSpace(text)) return DBNull.Value;
+
+        try
+        {
+            return field.FieldType switch
+            {
+                FieldType.Link => value as Guid? ?? Guid.Parse(value.ToString()!),
+                FieldType.Int => Convert.ToInt32(value, CultureInfo.InvariantCulture),
+                FieldType.Float or FieldType.Currency =>
+                    Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+                FieldType.Date or FieldType.DateTime =>
+                    value as DateTime? ?? DateTime.Parse(
+                        value.ToString()!, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal),
+                FieldType.Check => value as bool? ?? Convert.ToBoolean(value, CultureInfo.InvariantCulture),
+                _ => value
+            };
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException or InvalidCastException)
+        {
+            throw new ExpressionCompilationException(
+                $"Value '{value}' is not valid for field '{field.FieldName}' of type {field.FieldType}.");
+        }
     }
 
     private static string? FormatCursorValue(object? value) => value switch
@@ -425,6 +492,11 @@ public class QueryBuilder
         Add("id");
         foreach (var field in _selectedFields) Add(field);
         foreach (var key in SortKeys) Add(key.Field);
+
+        // A Table field has no column to select. Filtering here rather than at each call
+        // site means no caller has to remember that its data lives elsewhere.
+        wanted.RemoveAll(name =>
+            _fieldLookup.TryGetValue(name, out var f) && f.FieldType == FieldType.Table);
 
         var columns = new List<string>();
         foreach (var name in wanted)

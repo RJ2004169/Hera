@@ -1,3 +1,4 @@
+import { LinkInput } from "./LinkInput";
 import type { FieldSchema } from "../schema/types";
 
 interface FieldInputProps {
@@ -78,15 +79,27 @@ export function FieldInput({ field, value, onChange }: FieldInputProps) {
       );
 
     case "Link":
-      return (
+      // Without a target there is nothing to pick from, so fall back to a raw id.
+      return field.linkEntity ? (
+        <LinkInput
+          linkEntity={field.linkEntity}
+          value={value}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      ) : (
         <input
           type="text"
-          placeholder={`Link: ${field.linkEntity ?? "?"}`}
+          placeholder="record id"
           value={stringValue}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
         />
       );
+
+    case "Table":
+      // Rendered by FormRenderer as a full-width grid, not as an inline control.
+      return null;
 
     case "Data":
     default:

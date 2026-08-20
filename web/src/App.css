@@ -384,3 +384,117 @@ textarea::placeholder {
   opacity: 0.6;
   cursor: default;
 }
+
+/* Entity navigation */
+.top-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.entity-nav {
+  display: flex;
+  gap: 1rem;
+}
+
+.entity-nav a {
+  color: #cbd5e1;
+  text-decoration: none;
+  font-size: 0.9rem;
+  padding: 0.25rem 0;
+  border-bottom: 2px solid transparent;
+}
+
+.entity-nav a:hover {
+  color: #ffffff;
+}
+
+.entity-nav a.active {
+  color: #ffffff;
+  border-bottom-color: #60a5fa;
+}
+
+/* Child-table grid */
+.form-field-wide {
+  grid-column: 1 / -1;
+}
+
+.child-grid-scroll {
+  overflow-x: auto;
+}
+
+.child-grid table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+
+.child-grid th {
+  text-align: left;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.child-grid td {
+  padding: 0.3rem 0.4rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.child-grid td input,
+.child-grid td select {
+  width: 100%;
+  min-width: 8rem;
+  padding: 0.35rem 0.45rem;
+  font-size: 0.9rem;
+}
+
+.child-grid .child-grid-actions {
+  width: 2.25rem;
+  text-align: center;
+}
+
+.child-grid .child-grid-actions button {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.2rem 0.4rem;
+  border-radius: 4px;
+}
+
+.child-grid .child-grid-actions button:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.child-grid .grid-empty {
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+  padding: 0.8rem;
+}
+
+.child-grid-add {
+  margin-top: 0.6rem;
+  padding: 0.4rem 0.8rem;
+  background: var(--surface);
+  color: var(--primary);
+  border: 1px solid var(--primary);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+
+.child-grid-add:hover {
+  background: #eff4ff;
+}

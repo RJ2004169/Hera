@@ -43,6 +43,7 @@ builder.Services.AddMemoryCache();
 builder.Services.AddScoped<ISecurityVersionProvider, SecurityVersionProvider>();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
 builder.Services.AddScoped<FormLayoutService>();
+builder.Services.AddScoped<ChildTableService>();
 
 builder.Services.AddCors(options =>
 {
@@ -280,6 +281,115 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
     // Generate default form layout
     await formLayoutService.CreateDefaultLayoutAsync(contactEntity);
 
+    // ---------------------------------------------------------------------------
+    // A deliberately harder entity than Contact, to exercise the parts of the
+    // metadata model that a flat entity never touches: a Link to another entity,
+    // a child table with its own rows, and Currency precision.
+    //
+    // Child entity first — the parent's Table field refers to it by name.
+    // ---------------------------------------------------------------------------
+    var invoiceItemEntity = new EntityDefinition
+    {
+        Id = Guid.NewGuid(),
+        Name = "invoice_item",
+        Label = "Invoice Item",
+        ModuleId = testModule.Id,
+        TableName = "ent_invoice_item",
+        IsChildTable = true,
+        CreatedAt = DateTime.UtcNow,
+        ModifiedAt = DateTime.UtcNow
+    };
+    context.EntityDefinitions.Add(invoiceItemEntity);
+    await context.SaveChangesAsync();
+
+    var invoiceItemFields = new[]
+    {
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceItemEntity.Id,
+            FieldName = "description", Label = "Description",
+            FieldType = FieldType.Data, StorageMode = StorageMode.Column,
+            IsRequired = true, InListView = true, SortOrder = 1, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceItemEntity.Id,
+            FieldName = "quantity", Label = "Quantity",
+            FieldType = FieldType.Float, StorageMode = StorageMode.Column,
+            IsRequired = true, InListView = true, SortOrder = 2, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceItemEntity.Id,
+            FieldName = "rate", Label = "Rate",
+            FieldType = FieldType.Currency, StorageMode = StorageMode.Column,
+            Precision = 2, IsRequired = true, InListView = true, SortOrder = 3,
+            CreatedAt = DateTime.UtcNow
+        }
+    };
+    context.FieldDefinitions.AddRange(invoiceItemFields);
+    await context.SaveChangesAsync();
+    await tableGenService.CreateTableAsync(invoiceItemEntity);
+
+    var invoiceEntity = new EntityDefinition
+    {
+        Id = Guid.NewGuid(),
+        Name = "invoice",
+        Label = "Invoice",
+        ModuleId = testModule.Id,
+        TableName = "ent_invoice",
+        IsSubmittable = true,
+        CreatedAt = DateTime.UtcNow,
+        ModifiedAt = DateTime.UtcNow
+    };
+    context.EntityDefinitions.Add(invoiceEntity);
+    await context.SaveChangesAsync();
+
+    var invoiceFields = new[]
+    {
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceEntity.Id,
+            FieldName = "reference", Label = "Reference",
+            FieldType = FieldType.Data, StorageMode = StorageMode.Column,
+            IsRequired = true, InListView = true, SortOrder = 1, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceEntity.Id,
+            FieldName = "customer", Label = "Customer",
+            FieldType = FieldType.Link, StorageMode = StorageMode.Column,
+            Options = "contact", // Link target lives in Options
+            IsRequired = true, InListView = true, SortOrder = 2, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceEntity.Id,
+            FieldName = "invoice_date", Label = "Invoice Date",
+            FieldType = FieldType.Date, StorageMode = StorageMode.Column,
+            InListView = true, SortOrder = 3, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceEntity.Id,
+            FieldName = "total", Label = "Total",
+            FieldType = FieldType.Currency, StorageMode = StorageMode.Column,
+            Precision = 2, InListView = true, SortOrder = 4, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceEntity.Id,
+            FieldName = "items", Label = "Items",
+            FieldType = FieldType.Table, StorageMode = StorageMode.Column,
+            Options = "invoice_item", // Table target, same slot as Link
+            SortOrder = 5, CreatedAt = DateTime.UtcNow
+        }
+    };
+    context.FieldDefinitions.AddRange(invoiceFields);
+    await context.SaveChangesAsync();
+    await tableGenService.CreateTableAsync(invoiceEntity);
+    await formLayoutService.CreateDefaultLayoutAsync(invoiceEntity);
+
     // Seed permissions (if not already done)
     var permissionsExist = await context.PermissionRules.AnyAsync();
     if (!permissionsExist)
@@ -303,6 +413,9 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = contactEntityId, PermissionType = PermissionType.Read },
             new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = contactEntityId, PermissionType = PermissionType.Write },
             new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = contactEntityId, PermissionType = PermissionType.Create },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = invoiceEntity.Id, PermissionType = PermissionType.Read },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = invoiceEntity.Id, PermissionType = PermissionType.Write },
+            new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = invoiceEntity.Id, PermissionType = PermissionType.Create },
         };
 
         // Guest: read-only, and deliberately narrowed on both axes so the field-level and

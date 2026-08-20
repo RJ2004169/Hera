@@ -115,3 +115,69 @@ Worth stating plainly: there is no server-side validation. The API accepts value
 would reject, and anything calling the API directly bypasses the rules entirely. Phase 5
 covers this (NCalc server-side) — until then, treat validation as a convenience for humans
 rather than a constraint on data.
+
+---
+
+## 11. Link fields are soft references, not foreign keys
+
+The plan left this open. Link values get an index but no FK constraint; existence is checked
+in application code on write.
+
+A real FK would be stronger, but it couples entity creation order (you cannot define an
+entity that links to one that does not exist yet), complicates deletes, and fights the
+dynamic-table story where entities appear at runtime. The cost of the choice is one lookup
+per link on write, and the possibility of a dangling id if a target is deleted directly in
+the database.
+
+**Revisit if** referential integrity turns out to matter more than authoring flexibility —
+Accounting in Phase 8 is where that pressure will first show up.
+
+## 12. Child tables: replace-the-set, and what an omitted field means
+
+A Table field has no column on its parent. Rows live in the child entity's own generated
+table with `parent_id` and `idx`, indexed together. The child entity is named in the field's
+`Options`, the same slot a Link uses for its target.
+
+Writes replace the full set, per the plan. Diffing would need stable client-side row
+identity and would still have to decide what an omitted row means.
+
+**The subtle part:** a Table field the request does not mention is left untouched, rather
+than treated as an empty array. Without that, `PATCH {"reference": "X"}` would silently
+delete every line item. `"items": []` still means delete them all — the distinction is
+between absent and empty, which is exactly the distinction JSON is bad at and worth being
+deliberate about.
+
+Parent and child writes share one transaction. Verified: a bad child row rolls back the
+parent's field change too.
+
+**Not supported, by choice:** nested child tables. One level keeps the schema shape, the
+grid, and the write path simple. Revisit only if a real module needs it.
+
+## 13. Child rows inherit their parent's permissions
+
+A child row has no rules of its own — if you can read the invoice you can read its lines.
+This matches how they are edited (only ever through the parent) and avoids a second
+permission resolution per row.
+
+**The gap:** you cannot hide a column of the line-item grid the way you can hide a field on
+the parent. If that turns out to matter, field-level rules on the child entity would need
+resolving during child load.
+
+## 14. Link display names are guessed
+
+`LinkInput` labels each option from the target entity's first couple of text fields, and
+loads only the first 100 records. Both are placeholders: nothing in the metadata says which
+field is a record's display name, or how to search a large target.
+
+**Recommendation:** add `DisplayField` to EntityDefinition. That turns the label into a
+lookup rather than a guess, and makes a typeahead against `?filter=` possible instead of
+loading a page of candidates up front. Same class of gap as the `Format` property in note 9
+— both are small additions to the metadata model that remove guesswork, and both are worth
+batching into one deliberate change rather than bolting on separately.
+
+## 15. Navigation is metadata-driven and permission-filtered
+
+The top nav is built from `/Metadata/entities`, so defining an entity makes it reachable
+without touching the frontend. That endpoint now filters to entities the caller can read and
+excludes child tables — previously it was unauthenticated and returned every entity with all
+its fields, which is disclosure in its own right.

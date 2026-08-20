@@ -24,6 +24,8 @@ public class TableGenerationService
 
             var sql = GenerateCreateTableSQL(entity, fields);
 
+            // Note: this is the DbContext's own connection, not a new one. Disposing it
+            // here would break every later query in the same scope.
             var connection = _context.Database.GetDbConnection();
             if (connection.State != System.Data.ConnectionState.Open)
             {
@@ -46,54 +48,68 @@ public class TableGenerationService
 
     private string GenerateCreateTableSQL(EntityDefinition entity, List<FieldDefinition> fields)
     {
-        var sql = new StringBuilder();
-        sql.AppendLine($"CREATE TABLE IF NOT EXISTS \"{entity.TableName}\" (");
-
-        // System columns
-        sql.AppendLine("  \"id\" uuid PRIMARY KEY DEFAULT gen_random_uuid(),");
-        sql.AppendLine("  \"created_at\" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,");
-        sql.AppendLine("  \"modified_at\" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,");
+        var columns = new List<string>
+        {
+            "\"id\" uuid PRIMARY KEY DEFAULT gen_random_uuid()",
+            "\"created_at\" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            "\"modified_at\" timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP"
+        };
 
         if (entity.IsSubmittable)
         {
-            sql.AppendLine("  \"workflow_state\" varchar(50) DEFAULT 'Draft',");
+            columns.Add("\"workflow_state\" varchar(50) DEFAULT 'Draft'");
         }
 
-        if (entity.IsTree)
+        // Both shapes need a parent pointer and an ordinal, but they mean different things:
+        // for a tree, parent_id points at another row in this same table; for a child table,
+        // it points at a row in the owning entity's table.
+        if (entity.IsTree || entity.IsChildTable)
         {
-            sql.AppendLine("  \"parent_id\" uuid,");
-            sql.AppendLine("  \"idx\" integer,");
+            columns.Add("\"parent_id\" uuid");
+            columns.Add("\"idx\" integer NOT NULL DEFAULT 0");
         }
 
-        // Field columns
-        var columnFields = fields.Where(f => f.StorageMode == StorageMode.Column).ToList();
-        foreach (var field in columnFields)
+        // A Table field has no column here at all — its data lives in the child entity's
+        // own table, keyed by parent_id. Emitting a column for it would silently create a
+        // text column that nothing ever writes to.
+        var columnFields = fields
+            .Where(f => f.StorageMode == StorageMode.Column && f.FieldType != FieldType.Table)
+            .ToList();
+
+        columns.AddRange(columnFields.Select(f => $"\"{f.FieldName}\" {GenerateColumnSQL(f)}"));
+
+        if (fields.Any(f => f.StorageMode == StorageMode.JsonbKey && f.FieldType != FieldType.Table))
         {
-            var columnDef = GenerateColumnSQL(field);
-            sql.Append($"  \"{field.FieldName}\" {columnDef}");
-
-            if (field != columnFields.Last() || fields.Any(f => f.StorageMode == StorageMode.JsonbKey))
-            {
-                sql.AppendLine(",");
-            }
-            else
-            {
-                sql.AppendLine();
-            }
+            columns.Add("\"custom_data\" jsonb DEFAULT '{}'::jsonb");
         }
 
-        // JSONB for custom fields
-        if (fields.Any(f => f.StorageMode == StorageMode.JsonbKey))
-        {
-            sql.AppendLine("  \"custom_data\" jsonb DEFAULT '{}'::jsonb");
-        }
-
+        var sql = new StringBuilder();
+        sql.AppendLine($"CREATE TABLE IF NOT EXISTS \"{entity.TableName}\" (");
+        sql.AppendLine("  " + string.Join(",\n  ", columns));
         sql.AppendLine(");");
 
-        // Create indexes if needed
         if (fields.Any(f => f.InStandardFilter && f.StorageMode == StorageMode.JsonbKey))
         {
-            sql.AppendLine($"CREATE INDEX IF NOT EXISTS \"idx_{entity.TableName}_custom_data\" ON \"{entity.TableName}\" USING GIN (custom_data);");
+            sql.AppendLine(
+                $"CREATE INDEX IF NOT EXISTS \"idx_{entity.TableName}_custom_data\" " +
+                $"ON \"{entity.TableName}\" USING GIN (custom_data);");
+        }
+
+        // Child rows are always fetched by parent, so this index is not optional.
+        if (entity.IsTree || entity.IsChildTable)
+        {
+            sql.AppendLine(
+                $"CREATE INDEX IF NOT EXISTS \"idx_{entity.TableName}_parent\" " +
+                $"ON \"{entity.TableName}\" (\"parent_id\", \"idx\");");
+        }
+
+        // Link values are soft references validated in code rather than real foreign keys,
+        // so they get an index for lookup but no constraint. See ARCHITECTURE_NOTES.md.
+        foreach (var link in columnFields.Where(f => f.FieldType == FieldType.Link))
+        {
+            sql.AppendLine(
+                $"CREATE INDEX IF NOT EXISTS \"idx_{entity.TableName}_{link.FieldName}\" " +
+                $"ON \"{entity.TableName}\" (\"{link.FieldName}\");");
         }
 
         return sql.ToString();
@@ -116,7 +132,15 @@ public class TableGenerationService
             FieldType.Attach => "varchar(500)",
             FieldType.Json => "jsonb",
             FieldType.Code => "text",
-            _ => "text"
+
+            // Explicit rather than a default arm: a Table field reaching here means the
+            // caller forgot to filter it out, and silently making it text is how you get a
+            // column that looks fine and holds nothing.
+            FieldType.Table => throw new InvalidOperationException(
+                $"Field '{field.FieldName}' is a Table field and has no column of its own."),
+
+            _ => throw new InvalidOperationException(
+                $"No column type mapping for field type {field.FieldType}.")
         };
 
         var nullable = field.IsRequired ? "NOT NULL" : "NULL";

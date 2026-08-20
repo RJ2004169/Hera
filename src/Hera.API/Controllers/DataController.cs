@@ -2,6 +2,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Hera.Infrastructure;
 using Hera.Infrastructure.Services;
+using Hera.Core.Metadata;
+using Microsoft.EntityFrameworkCore.Storage;
 using System.Text.Json;
 using Hera.Core.Expressions;
 using Hera.Core.Permissions;
@@ -18,11 +20,59 @@ public class DataController : ControllerBase
 {
     private readonly HeraDbContext _context;
     private readonly IPermissionService _permissionService;
+    private readonly ChildTableService _childTables;
 
-    public DataController(HeraDbContext context, IPermissionService permissionService)
+    public DataController(
+        HeraDbContext context,
+        IPermissionService permissionService,
+        ChildTableService childTables)
     {
         _context = context;
         _permissionService = permissionService;
+        _childTables = childTables;
+    }
+
+    /// <summary>
+    /// Writes the child rows for whichever Table fields the request actually mentioned.
+    /// A Table field the caller omitted is left untouched — treating absence as an empty
+    /// array would make any partial update silently delete every line item.
+    /// </summary>
+    private async Task<IActionResult?> WriteChildTablesAsync(
+        EntityDefinition entityDef,
+        Guid parentId,
+        Dictionary<string, object> values)
+    {
+        foreach (var field in entityDef.Fields.Where(ChildTableService.IsChildTableField))
+        {
+            if (!values.TryGetValue(field.FieldName, out var raw)) continue;
+
+            var childEntity = await _childTables.ResolveChildEntityAsync(field);
+            if (childEntity == null)
+            {
+                return BadRequest(new
+                {
+                    error = $"Field '{field.FieldName}' refers to unknown child entity '{field.Options}'."
+                });
+            }
+
+            var rows = JsonValueNormalizer.AsRowList(raw);
+
+            foreach (var row in rows)
+            {
+                var brokenLinks = await _childTables.FindBrokenLinksAsync(childEntity.Fields, row);
+                if (brokenLinks.Count > 0)
+                {
+                    return BadRequest(new
+                    {
+                        error = $"{field.FieldName}: no record found for {string.Join(", ", brokenLinks)}"
+                    });
+                }
+            }
+
+            await _childTables.ReplaceChildrenAsync(childEntity, parentId, rows);
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -38,6 +88,48 @@ public class DataController : ControllerBase
     }
 
     private IActionResult DenyAccess() => StatusCode(403, new { error = "Access denied" });
+
+    private System.Data.Common.DbCommand CreateCommand(
+        string sql,
+        IReadOnlyDictionary<string, object> parameters)
+    {
+        var connection = _context.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open)
+        {
+            connection.Open();
+        }
+
+        var command = connection.CreateCommand();
+        command.CommandText = sql;
+
+        var transaction = _context.Database.CurrentTransaction;
+        if (transaction != null)
+        {
+            command.Transaction = transaction.GetDbTransaction();
+        }
+
+        foreach (var (name, value) in parameters)
+        {
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = name;
+            parameter.Value = value ?? DBNull.Value;
+            command.Parameters.Add(parameter);
+        }
+
+        return command;
+    }
+
+    private async Task<object?> ExecuteScalarAsync(string sql, IReadOnlyDictionary<string, object> parameters)
+    {
+        await using var command = CreateCommand(sql, parameters);
+        return await command.ExecuteScalarAsync();
+    }
+
+    private async Task<int> ExecuteNonQueryAsync(string sql, IReadOnlyDictionary<string, object> parameters)
+    {
+        await using var command = CreateCommand(sql, parameters);
+        return await command.ExecuteNonQueryAsync();
+    }
 
     /// <summary>
     /// Rejects a write that touches fields the caller may not set. Unlike reads — where an
@@ -64,38 +156,8 @@ public class DataController : ControllerBase
             });
     }
 
-    /// <summary>
-    /// ASP.NET Core binds a JSON request body to Dictionary&lt;string, object&gt; using boxed
-    /// System.Text.Json.JsonElement values, not native CLR types. Passing a JsonElement straight
-    /// to Npgsql serializes it with its JSON quoting still embedded (e.g. a string becomes
-    /// literally `"John"` including the quote characters in the stored text). Convert every
-    /// value to its natural CLR type before it reaches QueryBuilder.
-    /// </summary>
     private static Dictionary<string, object> NormalizeValues(Dictionary<string, object> values)
-    {
-        var result = new Dictionary<string, object>();
-        foreach (var (key, value) in values)
-        {
-            result[key] = NormalizeValue(value);
-        }
-        return result;
-    }
-
-    private static object NormalizeValue(object value)
-    {
-        if (value is not JsonElement element)
-            return value;
-
-        return element.ValueKind switch
-        {
-            JsonValueKind.String => element.GetString()!,
-            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            JsonValueKind.Null => DBNull.Value,
-            _ => element.GetRawText()
-        };
-    }
+        => JsonValueNormalizer.Normalize(values);
 
     /// <summary>
     /// GET /api/v1/data/{entity}
@@ -298,10 +360,21 @@ public class DataController : ControllerBase
                         return NotFound(new { error = "Record not found" });
                     }
 
-                    var record = new Dictionary<string, object>();
+                    var record = new Dictionary<string, object?>();
                     for (int i = 0; i < reader.FieldCount; i++)
                     {
-                        record[reader.GetName(i)] = reader.IsDBNull(i) ? null! : reader.GetValue(i);
+                        record[reader.GetName(i)] = reader.IsDBNull(i) ? null : reader.GetValue(i);
+                    }
+
+                    // The reader must be closed before the child queries reuse the connection.
+                    await reader.CloseAsync();
+
+                    // Child rows come back with the single record but not with the list —
+                    // one query per Table field per row would turn a list into hundreds.
+                    var children = await _childTables.LoadChildrenAsync(entityDef.Fields, id);
+                    foreach (var (fieldName, rows) in children)
+                    {
+                        record[fieldName] = rows;
                     }
 
                     return Ok(new { entity, record });
@@ -353,26 +426,40 @@ public class DataController : ControllerBase
                 return rejected;
             }
 
-            var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
-            var (sql, parameters) = queryBuilder.BuildInsertQuery(NormalizeValues(values));
+            var normalized = NormalizeValues(values);
 
-            var connection = _context.Database.GetDbConnection();
-            await connection.OpenAsync();
-
-            using (var command = connection.CreateCommand())
+            var brokenLinks = await _childTables.FindBrokenLinksAsync(entityDef.Fields, normalized);
+            if (brokenLinks.Count > 0)
             {
-                command.CommandText = sql;
-                foreach (var (key, value) in parameters)
+                return BadRequest(new
                 {
-                    var param = command.CreateParameter();
-                    param.ParameterName = key;
-                    param.Value = value;
-                    command.Parameters.Add(param);
-                }
-
-                var newId = await command.ExecuteScalarAsync();
-                return Created($"/api/v1/data/{entity}/{newId}", new { id = newId });
+                    error = $"No record found for {string.Join(", ", brokenLinks)}"
+                });
             }
+
+            var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
+            var (sql, parameters) = queryBuilder.BuildInsertQuery(normalized);
+
+            // The parent and its child rows are one write. Without a transaction a failure
+            // partway through leaves an invoice with half its line items.
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            var newId = await ExecuteScalarAsync(sql, parameters);
+            if (newId is not Guid parentId)
+            {
+                await transaction.RollbackAsync();
+                return StatusCode(500, new { error = "Insert did not return an id" });
+            }
+
+            var childFailure = await WriteChildTablesAsync(entityDef, parentId, values);
+            if (childFailure != null)
+            {
+                await transaction.RollbackAsync();
+                return childFailure;
+            }
+
+            await transaction.CommitAsync();
+            return Created($"/api/v1/data/{entity}/{parentId}", new { id = parentId });
         }
         catch (ExpressionCompilationException ex)
         {
@@ -424,29 +511,42 @@ public class DataController : ControllerBase
                 access, PermissionType.Write, userId.Value, entityDef.Fields, queryBuilder.Parameters);
             queryBuilder.PermissionPredicate(rowPredicate);
 
-            var (sql, parameters) = queryBuilder.BuildUpdateQuery(id, NormalizeValues(values));
+            var normalized = NormalizeValues(values);
 
-            var connection = _context.Database.GetDbConnection();
-            await connection.OpenAsync();
-
-            using (var command = connection.CreateCommand())
+            var brokenLinks = await _childTables.FindBrokenLinksAsync(entityDef.Fields, normalized);
+            if (brokenLinks.Count > 0)
             {
-                command.CommandText = sql;
-                foreach (var (key, value) in parameters)
+                return BadRequest(new
                 {
-                    var param = command.CreateParameter();
-                    param.ParameterName = key;
-                    param.Value = value;
-                    command.Parameters.Add(param);
-                }
-
-                await command.ExecuteNonQueryAsync();
-                return Ok(new { id, updated = true });
+                    error = $"No record found for {string.Join(", ", brokenLinks)}"
+                });
             }
+
+            var (sql, parameters) = queryBuilder.BuildUpdateQuery(id, normalized);
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            var rowsAffected = await ExecuteNonQueryAsync(sql, parameters);
+            if (rowsAffected == 0)
+            {
+                // Either no such record, or one the caller's row-level rules hide. Both
+                // answer the same way, so the response does not confirm it exists.
+                await transaction.RollbackAsync();
+                return NotFound(new { error = "Record not found" });
+            }
+
+            var childFailure = await WriteChildTablesAsync(entityDef, id, values);
+            if (childFailure != null)
+            {
+                await transaction.RollbackAsync();
+                return childFailure;
+            }
+
+            await transaction.CommitAsync();
+            return Ok(new { id, updated = true });
         }
         catch (ExpressionCompilationException ex)
         {
-            // A bad filter, sort, or field list is a client error, not a server fault.
             return BadRequest(new { error = ex.Message });
         }
         catch (Exception ex)

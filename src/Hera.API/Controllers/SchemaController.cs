@@ -68,12 +68,34 @@ public class SchemaController : ControllerBase
 
         // Fields the caller cannot read are left out entirely rather than returned as
         // "hidden". Naming them would confirm they exist, which the renderer has no use for.
-        var fields = entityDef.Fields
+        var visible = entityDef.Fields
             .Where(f => readable == null || readable.Contains(f.FieldName))
             .OrderBy(f => f.SortOrder)
+            .ToList();
+
+        // A Table field's child columns are carried inline rather than behind another
+        // round trip: a grid cannot render a single row without knowing its columns.
+        var childEntities = new Dictionary<string, EntityDefinition>();
+        foreach (var tableField in visible.Where(f => f.FieldType == FieldType.Table))
+        {
+            if (string.IsNullOrWhiteSpace(tableField.Options)) continue;
+
+            var child = await _context.EntityDefinitions
+                .Include(e => e.Fields)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(e => e.Name == tableField.Options);
+
+            if (child != null)
+            {
+                childEntities[tableField.Options] = child;
+            }
+        }
+
+        var fields = visible
             .Select(f => BuildFieldSchema(
                 f,
-                writable == null || writable.Contains(f.FieldName) ? "write" : "read"))
+                writable == null || writable.Contains(f.FieldName) ? "write" : "read",
+                childEntities))
             .ToList();
 
         return Ok(new
@@ -147,7 +169,10 @@ public class SchemaController : ControllerBase
     /// <summary>An entity-level grant the caller lacks means no field is writable.</summary>
     private static readonly IReadOnlySet<string> EmptyFieldSet = new HashSet<string>();
 
-    private object BuildFieldSchema(FieldDefinition f, string access)
+    private object BuildFieldSchema(
+        FieldDefinition f,
+        string access,
+        IReadOnlyDictionary<string, EntityDefinition> childEntities)
     {
         var schema = new Dictionary<string, object?>
         {
@@ -167,6 +192,19 @@ public class SchemaController : ControllerBase
         if (f.FieldType == FieldType.Link && f.Options != null)
             schema["linkEntity"] = f.Options;
 
+        // Table fields use the same slot for the child entity they own.
+        if (f.FieldType == FieldType.Table && f.Options != null)
+        {
+            schema["childEntity"] = f.Options;
+            schema["childFields"] = childEntities.TryGetValue(f.Options, out var child)
+                ? child.Fields
+                    .Where(cf => cf.FieldType != FieldType.Table) // one level only
+                    .OrderBy(cf => cf.SortOrder)
+                    .Select(cf => BuildChildFieldSchema(cf))
+                    .ToList()
+                : new List<object>();
+        }
+
         // Select fields store comma-separated choices in Options
         if (f.FieldType == FieldType.Select && f.Options != null)
             schema["options"] = f.Options.Split(',').Select(o => o.Trim()).ToList();
@@ -176,6 +214,33 @@ public class SchemaController : ControllerBase
 
         if (f.ValidationExpression != null)
             schema["validation"] = new { kind = "simple", expr = f.ValidationExpression };
+
+        return schema;
+    }
+
+    /// <summary>
+    /// The column definition for one child-grid column. Deliberately flatter than the
+    /// parent shape — nested Table fields are not supported, so this never recurses.
+    /// </summary>
+    private static object BuildChildFieldSchema(FieldDefinition f)
+    {
+        var schema = new Dictionary<string, object?>
+        {
+            ["fieldname"] = f.FieldName,
+            ["label"] = f.Label,
+            ["fieldType"] = f.FieldType.ToString(),
+            ["required"] = f.IsRequired,
+            ["readOnly"] = f.IsReadOnly
+        };
+
+        if (f.Precision.HasValue) schema["precision"] = f.Precision.Value;
+        if (f.DefaultValue != null) schema["default"] = f.DefaultValue;
+
+        if (f.FieldType == FieldType.Link && f.Options != null)
+            schema["linkEntity"] = f.Options;
+
+        if (f.FieldType == FieldType.Select && f.Options != null)
+            schema["options"] = f.Options.Split(',').Select(o => o.Trim()).ToList();
 
         return schema;
     }

@@ -14,6 +14,19 @@ export type FieldType =
   | "Json"
   | "Code";
 
+/** A column inside a child-table grid. Never itself a Table field — one level only. */
+export interface ChildFieldSchema {
+  fieldname: string;
+  label: string;
+  fieldType: FieldType;
+  required: boolean;
+  readOnly: boolean;
+  precision?: number;
+  default?: string;
+  linkEntity?: string;
+  options?: string[];
+}
+
 export interface FieldSchema {
   fieldname: string;
   label: string;
@@ -22,8 +35,14 @@ export interface FieldSchema {
   readOnly: boolean;
   default?: string;
   precision?: number;
+  /** Target entity for a Link field. */
   linkEntity?: string;
+  /** Child entity for a Table field, with its columns carried inline. */
+  childEntity?: string;
+  childFields?: ChildFieldSchema[];
   options?: string[];
+  /** Computed per user: "write" or "read". Unreadable fields are omitted entirely. */
+  access?: "write" | "read";
   dependsOn?: { kind: string; expr: string };
   validation?: { kind: string; expr: string };
 }

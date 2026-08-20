@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useEntitySchema, useFormLayout } from "../schema/useEntitySchema";
 import { validateAll, validateField } from "../schema/validate";
 import { FieldInput } from "./FieldInput";
+import { ChildTableGrid } from "./ChildTableGrid";
 import { api } from "../api/client";
 import type { RecordData } from "../schema/types";
 
@@ -130,8 +131,29 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
           >
             {section.fields.map((sf) => {
               const field = fieldsByName[sf.fieldname];
+              // A field the caller cannot read is absent from the schema entirely, so a
+              // layout can reference one that is not here. Skipping is the right response.
               if (!field) return null;
+
               const error = fieldErrors[sf.fieldname];
+              const readOnly = field.readOnly || field.access === "read";
+
+              // A child table is a grid, so it takes the full width of its section
+              // regardless of the span the layout gives it.
+              if (field.fieldType === "Table") {
+                return (
+                  <div key={sf.fieldname} className="form-field form-field-wide">
+                    <label>{field.label}</label>
+                    <ChildTableGrid
+                      field={field}
+                      rows={asRows(values[sf.fieldname])}
+                      disabled={readOnly}
+                      onChange={(rows) => handleChange(sf.fieldname, rows)}
+                    />
+                  </div>
+                );
+              }
+
               return (
                 <div
                   key={sf.fieldname}
@@ -144,7 +166,7 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
                     {field.required && <span className="required">*</span>}
                   </label>
                   <FieldInput
-                    field={field}
+                    field={{ ...field, readOnly }}
                     value={values[sf.fieldname]}
                     onChange={(v) => handleChange(sf.fieldname, v)}
                   />
@@ -166,4 +188,9 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
       </div>
     </form>
   );
+}
+
+/** Child rows arrive as an array from the API and as undefined on a new record. */
+function asRows(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
 }

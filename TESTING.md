@@ -130,14 +130,52 @@ I did not want to make unilaterally. The compiled-SQL path is identical either w
 - [ ] "Load more" appends the next page without repeating or skipping rows
 - [ ] Row count reads "N records so far" while more remain
 
+## Link fields and child tables (hard-entity spike)
+
+**auto-verified** on the API. The **frontend is needs eyes** — I type-checked it but have
+not clicked through it.
+
+A second seeded entity, Invoice, exercises what Contact never did: a Link to a contact, a
+child table of line items, Currency with precision, and a submittable flag. Log in as admin
+and use the Invoice link in the top nav.
+
+API, already confirmed:
+- [ ] `GET /api/meta/invoice` shows `linkEntity` on customer, and `childEntity` plus inline
+      `childFields` on items
+- [ ] Creating an invoice with items stores parent and children together
+- [ ] Reading one by id returns its items in order; the **list** view omits them (avoiding
+      a query per row)
+- [ ] Sending a different items array replaces the whole set
+- [ ] Updating *without* an items key leaves items alone — the case that would otherwise
+      silently delete every line item on a partial update
+- [ ] Sending `"items": []` deletes them all
+- [ ] A customer id that does not exist → 400
+- [ ] A bad value in a child row → 400, and **nothing** is written: the parent field change
+      rolls back with the child rows
+- [ ] `?sort=items` → 400, since a child table cannot be sorted on
+
+Frontend, unverified:
+- [ ] The top nav lists Contact and Invoice, built from metadata rather than hardcoded
+- [ ] Logging in as guest shows only Contact in the nav
+- [ ] The invoice form shows Customer as a dropdown of contacts, not a raw id box
+- [ ] The Items grid renders columns from the schema, with Add row and per-row remove
+- [ ] Saving an invoice with rows round-trips; reopening shows them in order
+
+**Worth your judgement:** the Link dropdown labels each option using the target entity's
+first couple of text fields, because nothing in the metadata says which field is a record's
+display name. It also loads only the first 100 records. A `DisplayField` on
+EntityDefinition would fix both properly — see ARCHITECTURE_NOTES.md.
+
 ---
 
 ## Known gaps, deliberately not built yet
 
 Not bugs — scope I have not reached. Listed so nothing gets mistaken for broken.
 
-- `expand=` (inlining Link fields as joins) is unbuilt
-- Table / child-table fields are unbuilt on both backend and frontend
+- `expand=` (inlining a Link's target record into a response) is unbuilt. The Link
+  dropdown works around it by fetching the target entity separately.
+- Nested child tables (a child table inside a child table) are not supported, by choice
+- Child rows inherit their parent's permissions; they have no rules of their own
 - No server-side validation: the API accepts values the browser would reject.
   Client-side validation is a convenience, not a guarantee — anything hitting the API
   directly bypasses it entirely. This is Phase 5.

@@ -1,5 +1,7 @@
-import { Navigate, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Navigate, NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
+import { api } from "./api/client";
 import { LoginPage } from "./pages/LoginPage";
 import { ListView } from "./components/ListView";
 import { FormRenderer } from "./components/FormRenderer";
@@ -9,6 +11,55 @@ function RequireAuth({ children }: { children: React.ReactElement }) {
   const { isAuthenticated } = useAuth();
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   return children;
+}
+
+interface EntityListing {
+  entities: { name: string; label: string }[];
+}
+
+/**
+ * Navigation built from the entity metadata rather than a hardcoded list, so defining a
+ * new entity makes it reachable without touching the frontend.
+ */
+function EntityNav() {
+  const { isAuthenticated } = useAuth();
+  const [entities, setEntities] = useState<{ name: string; label: string }[]>([]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setEntities([]);
+      return;
+    }
+
+    let cancelled = false;
+    api
+      .get<EntityListing>("/Metadata/entities")
+      .then((res) => {
+        if (!cancelled) setEntities(res.entities);
+      })
+      // Navigation is not worth failing the page over.
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated]);
+
+  if (entities.length === 0) return null;
+
+  return (
+    <nav className="entity-nav">
+      {entities.map((entity) => (
+        <NavLink
+          key={entity.name}
+          to={`/${entity.name}`}
+          className={({ isActive }) => (isActive ? "active" : undefined)}
+        >
+          {entity.label}
+        </NavLink>
+      ))}
+    </nav>
+  );
 }
 
 function TopBar() {
@@ -22,7 +73,10 @@ function TopBar() {
 
   return (
     <header className="top-bar">
-      <span className="brand">Hera</span>
+      <div className="top-bar-left">
+        <span className="brand">Hera</span>
+        <EntityNav />
+      </div>
       {user && (
         <span className="user-info">
           {user.email}
