@@ -51,3 +51,13 @@ dist/
 Documentation/
 CLAUDE.md
 skills.md
+
+# Working documents — local notes, not product documentation.
+# Deliberately untracked for now; add them back once the project is public-ready.
+ARCHITECTURE_NOTES.md
+BACKLOG.md
+CONTEXT.md
+GRAMMAR.md
+PLAN_REVISIONS.md
+TESTING.md
+PHASE*_PLAN.md

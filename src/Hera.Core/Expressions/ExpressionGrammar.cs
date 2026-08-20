@@ -25,6 +25,7 @@ public enum TokenType
     // Delimiters
     LeftParen,       // (
     RightParen,      // )
+    Dot,             // . — separates a child collection from one of its fields
 
     // Special
     Eof,
@@ -59,6 +60,25 @@ public class FieldExpression : Expression
     public string FieldName { get; set; } = null!;
 }
 
+/// <summary>
+/// An aggregate over a child collection: <c>sum(items.amount)</c>, <c>count(items)</c>.
+///
+/// This is what lets a parent assert something about its own child rows — an invoice total
+/// matching its lines, or a journal entry's debits matching its credits. Without it, that
+/// class of rule has nowhere to live, since every other rule compares single values.
+/// </summary>
+public class AggregateExpression : Expression
+{
+    /// <summary>sum, count, min, max, or avg.</summary>
+    public string Function { get; set; } = null!;
+
+    /// <summary>The Table field naming the child collection.</summary>
+    public string Collection { get; set; } = null!;
+
+    /// <summary>The child field being aggregated. Null for <c>count</c>, which needs none.</summary>
+    public string? Field { get; set; }
+}
+
 public class ExpressionLexer
 {
     private readonly string _input;
@@ -80,10 +100,15 @@ public class ExpressionLexer
             if (_position >= _input.Length) break;
 
             var token = ReadToken();
-            if (token.Type != TokenType.Unknown)
+            if (token.Type == TokenType.Unknown)
             {
-                tokens.Add(token);
+                // Dropping it silently would let stray characters change an expression's
+                // meaning without complaint — "a @@@ b" would quietly become "a b".
+                throw new InvalidOperationException(
+                    $"Unexpected character '{token.Value}' at position {token.Position}.");
             }
+
+            tokens.Add(token);
         }
 
         tokens.Add(new Token { Type = TokenType.Eof, Position = _position });
@@ -132,6 +157,12 @@ public class ExpressionLexer
         {
             _position++;
             return new Token { Type = TokenType.RightParen, Value = ")", Position = start };
+        }
+
+        if (ch == '.')
+        {
+            _position++;
+            return new Token { Type = TokenType.Dot, Value = ".", Position = start };
         }
 
         // Two-character operators
@@ -236,6 +267,15 @@ public class ExpressionLexer
 
 public class ExpressionParser
 {
+    /// <summary>
+    /// Aggregate names. Treated as functions only when followed by "(", so a field that
+    /// happens to be called "count" still reads as a field.
+    /// </summary>
+    private static readonly HashSet<string> AggregateFunctions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sum", "count", "min", "max", "avg"
+    };
+
     private readonly List<Token> _tokens;
     private int _position;
 
@@ -325,6 +365,13 @@ public class ExpressionParser
 
         if (token.Type == TokenType.Identifier)
         {
+            // Only a name followed by "(" is a function call, so an ordinary field named
+            // "sum" is still just a field.
+            if (AggregateFunctions.Contains(token.Value) && Peek().Type == TokenType.LeftParen)
+            {
+                return ParseAggregate(token.Value);
+            }
+
             Advance();
             return new FieldExpression { FieldName = token.Value };
         }
@@ -332,9 +379,64 @@ public class ExpressionParser
         throw new InvalidOperationException($"Unexpected token: {token.Value}");
     }
 
+    /// <summary>
+    /// Parses <c>sum(items.amount)</c> or <c>count(items)</c>.
+    /// </summary>
+    private Expression ParseAggregate(string function)
+    {
+        Advance(); // the function name
+        Advance(); // "("
+
+        var collection = CurrentToken();
+        if (collection.Type != TokenType.Identifier)
+        {
+            throw new InvalidOperationException(
+                $"{function}() needs the name of a child table, for example {function}(items.amount).");
+        }
+        Advance();
+
+        string? field = null;
+        if (CurrentToken().Type == TokenType.Dot)
+        {
+            Advance();
+            var fieldToken = CurrentToken();
+            if (fieldToken.Type != TokenType.Identifier)
+            {
+                throw new InvalidOperationException(
+                    $"Expected a field name after '{collection.Value}.'.");
+            }
+            field = fieldToken.Value;
+            Advance();
+        }
+        else if (!string.Equals(function, "count", StringComparison.OrdinalIgnoreCase))
+        {
+            // count(items) is meaningful on its own; summing a collection is not.
+            throw new InvalidOperationException(
+                $"{function}() needs a field, for example {function}({collection.Value}.amount).");
+        }
+
+        if (CurrentToken().Type != TokenType.RightParen)
+        {
+            throw new InvalidOperationException($"Expected ')' to close {function}().");
+        }
+        Advance();
+
+        return new AggregateExpression
+        {
+            Function = function.ToLowerInvariant(),
+            Collection = collection.Value,
+            Field = field
+        };
+    }
+
     private Token CurrentToken()
     {
         return _position < _tokens.Count ? _tokens[_position] : new Token { Type = TokenType.Eof };
+    }
+
+    private Token Peek()
+    {
+        return _position + 1 < _tokens.Count ? _tokens[_position + 1] : new Token { Type = TokenType.Eof };
     }
 
     private void Advance()
