@@ -5,7 +5,8 @@
       "Read(//c//**)",
       "PowerShell(dotnet --version)",
       "PowerShell(docker --version)",
-      "Bash(Start-Sleep -Seconds 5)"
+      "Bash(Start-Sleep -Seconds 5)",
+      "Bash(find /c/Users/rijuj/.nuget/packages/microsoft.openapi/2.7.5/lib -name \"*.dll\" 2>/dev/null | head -5)"
     ]
   }
 }
