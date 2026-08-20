@@ -160,4 +160,37 @@ public class ExpressionSqlCompilerTests
 
         Assert.Contains("not valid for field", ex.Message);
     }
+
+    [Fact]
+    public void Context_variable_binds_as_a_value_not_a_column()
+    {
+        var parameters = new Dictionary<string, object>();
+        var userId = Guid.NewGuid();
+        var sql = new ExpressionSqlCompiler(
+                Fields(), parameters, "flt",
+                new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase) { ["current_user"] = userId })
+            .Compile(new ExpressionParser("first_name == current_user").Parse());
+
+        Assert.Equal("(\"first_name\" = @flt0)", sql);
+        Assert.Equal(userId, parameters["flt0"]);
+    }
+
+    [Fact]
+    public void Context_variable_is_rejected_when_not_supplied()
+    {
+        // Without a context it is just an unknown identifier, and must not become a column.
+        Assert.Throws<ExpressionCompilationException>(() => Compile("first_name == current_user"));
+    }
+
+    [Fact]
+    public void Referenced_fields_are_collected_from_both_sides_and_nested_terms()
+    {
+        var ast = new ExpressionParser("(first_name == 'a' or phone == 'b') and visits > 2").Parse();
+
+        var referenced = ExpressionSqlCompiler.ReferencedFields(ast);
+
+        Assert.Equal(
+            new[] { "first_name", "phone", "visits" }.OrderBy(x => x),
+            referenced.OrderBy(x => x));
+    }
 }

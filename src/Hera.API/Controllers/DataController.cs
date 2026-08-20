@@ -4,11 +4,16 @@ using Hera.Infrastructure;
 using Hera.Infrastructure.Services;
 using System.Text.Json;
 using Hera.Core.Expressions;
+using Hera.Core.Permissions;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 
 namespace Hera.API.Controllers;
 
 [ApiController]
 [Route("api/v1/data/{entity}")]
+[Authorize]
 public class DataController : ControllerBase
 {
     private readonly HeraDbContext _context;
@@ -20,41 +25,44 @@ public class DataController : ControllerBase
         _permissionService = permissionService;
     }
 
+    /// <summary>
+    /// The caller's id, taken from the validated token's subject claim. The signature is
+    /// checked by the authentication middleware before this runs, so the value is trusted.
+    /// </summary>
     private Guid? GetUserId()
     {
-        var authHeader = Request.Headers.Authorization.ToString().Trim();
-        if (string.IsNullOrEmpty(authHeader))
-            return null;
+        var subject = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
+                      ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
 
-        var token = authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            ? authHeader.Substring("Bearer ".Length).Trim()
-            : authHeader;
-
-        try
-        {
-            var decodedBytes = Convert.FromBase64String(token);
-            var decodedToken = System.Text.Encoding.UTF8.GetString(decodedBytes);
-            var claims = decodedToken.Split('|');
-
-            foreach (var claim in claims)
-            {
-                if (claim.StartsWith("sub="))
-                {
-                    var subValue = claim.Substring("sub=".Length);
-                    if (Guid.TryParse(subValue, out var userId))
-                        return userId;
-                }
-            }
-        }
-        catch
-        {
-            // Invalid token format
-        }
-
-        return null;
+        return Guid.TryParse(subject, out var userId) ? userId : null;
     }
 
     private IActionResult DenyAccess() => StatusCode(403, new { error = "Access denied" });
+
+    /// <summary>
+    /// Rejects a write that touches fields the caller may not set. Unlike reads — where an
+    /// unreadable field is quietly omitted — a write naming a forbidden field fails loudly,
+    /// because silently dropping it would look like the value was saved.
+    /// </summary>
+    private IActionResult? RejectForbiddenWrites(
+        EntityAccess access,
+        PermissionType permission,
+        Dictionary<string, object> values)
+    {
+        var writable = access.AllowedFields(permission);
+        if (writable == null)
+        {
+            return null;
+        }
+
+        var forbidden = values.Keys.Where(k => !writable.Contains(k)).ToList();
+        return forbidden.Count == 0
+            ? null
+            : StatusCode(403, new
+            {
+                error = $"Not permitted to set: {string.Join(", ", forbidden)}"
+            });
+    }
 
     /// <summary>
     /// ASP.NET Core binds a JSON request body to Dictionary&lt;string, object&gt; using boxed
@@ -119,14 +127,19 @@ public class DataController : ControllerBase
                 return NotFound(new { error = $"Entity '{entity}' not found" });
             }
 
-            // Check permission
-            if (!await _permissionService.CanRead(userId.Value, entity))
+            var access = await _permissionService.GetAccessAsync(userId.Value, entity);
+            if (!access.Allows(PermissionType.Read))
             {
                 return DenyAccess();
             }
 
             // Build query
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
+            queryBuilder.RestrictToFields(access.AllowedFields(PermissionType.Read));
+
+            var (rowPredicate, _) = _permissionService.BuildRowPredicate(
+                access, PermissionType.Read, userId.Value, entityDef.Fields, queryBuilder.Parameters);
+            queryBuilder.PermissionPredicate(rowPredicate);
 
             if (!string.IsNullOrEmpty(fields))
             {
@@ -248,14 +261,20 @@ public class DataController : ControllerBase
                 return NotFound(new { error = $"Entity '{entity}' not found" });
             }
 
-            // Check permission
-            if (!await _permissionService.CanRead(userId.Value, entity))
+            var access = await _permissionService.GetAccessAsync(userId.Value, entity);
+            if (!access.Allows(PermissionType.Read))
             {
                 return DenyAccess();
             }
 
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
-            queryBuilder.SelectFields(entityDef.Fields.Select(f => f.FieldName).ToList()); // All fields
+            queryBuilder.RestrictToFields(access.AllowedFields(PermissionType.Read));
+
+            var (rowPredicate, _) = _permissionService.BuildRowPredicate(
+                access, PermissionType.Read, userId.Value, entityDef.Fields, queryBuilder.Parameters);
+            queryBuilder.PermissionPredicate(rowPredicate);
+
+            queryBuilder.SelectFields(entityDef.Fields.Select(f => f.FieldName).ToList()); // All readable fields
             var (sql, parameters) = queryBuilder.BuildSelectByIdQuery(id);
 
             var connection = _context.Database.GetDbConnection();
@@ -322,10 +341,16 @@ public class DataController : ControllerBase
                 return NotFound(new { error = $"Entity '{entity}' not found" });
             }
 
-            // Check permission
-            if (!await _permissionService.CanCreate(userId.Value, entity))
+            var access = await _permissionService.GetAccessAsync(userId.Value, entity);
+            if (!access.Allows(PermissionType.Create))
             {
                 return DenyAccess();
+            }
+
+            var rejected = RejectForbiddenWrites(access, PermissionType.Create, values);
+            if (rejected != null)
+            {
+                return rejected;
             }
 
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
@@ -382,13 +407,23 @@ public class DataController : ControllerBase
                 return NotFound(new { error = $"Entity '{entity}' not found" });
             }
 
-            // Check permission
-            if (!await _permissionService.CanWrite(userId.Value, entity))
+            var access = await _permissionService.GetAccessAsync(userId.Value, entity);
+            if (!access.Allows(PermissionType.Write))
             {
                 return DenyAccess();
             }
 
+            var rejected = RejectForbiddenWrites(access, PermissionType.Write, values);
+            if (rejected != null)
+            {
+                return rejected;
+            }
+
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
+            var (rowPredicate, _) = _permissionService.BuildRowPredicate(
+                access, PermissionType.Write, userId.Value, entityDef.Fields, queryBuilder.Parameters);
+            queryBuilder.PermissionPredicate(rowPredicate);
+
             var (sql, parameters) = queryBuilder.BuildUpdateQuery(id, NormalizeValues(values));
 
             var connection = _context.Database.GetDbConnection();
@@ -441,13 +476,21 @@ public class DataController : ControllerBase
                 return NotFound(new { error = $"Entity '{entity}' not found" });
             }
 
-            // Check permission
-            if (!await _permissionService.CanDelete(userId.Value, entity))
+            var access = await _permissionService.GetAccessAsync(userId.Value, entity);
+            if (!access.Allows(PermissionType.Delete))
             {
                 return DenyAccess();
             }
 
-            var queryBuilder = new QueryBuilder(entityDef, new());
+            var deleteFields = await _context.FieldDefinitions
+                .Where(f => f.EntityDefinitionId == entityDef.Id)
+                .ToListAsync();
+
+            var queryBuilder = new QueryBuilder(entityDef, deleteFields);
+            var (rowPredicate, _) = _permissionService.BuildRowPredicate(
+                access, PermissionType.Delete, userId.Value, deleteFields, queryBuilder.Parameters);
+            queryBuilder.PermissionPredicate(rowPredicate);
+
             var (sql, parameters) = queryBuilder.BuildDeleteQuery(id);
 
             var connection = _context.Database.GetDbConnection();

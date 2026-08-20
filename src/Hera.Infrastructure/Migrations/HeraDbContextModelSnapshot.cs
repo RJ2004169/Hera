@@ -384,6 +384,10 @@ namespace Hera.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ConditionExpression")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -392,10 +396,8 @@ namespace Hera.Infrastructure.Migrations
                     b.Property<Guid?>("EntityDefinitionId")
                         .HasColumnType("uuid");
 
-                    b.Property<int>("GrantLevel")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(2);
+                    b.Property<Guid?>("FieldDefinitionId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTime>("ModifiedAt")
                         .ValueGeneratedOnAdd()
@@ -410,10 +412,32 @@ namespace Hera.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("RoleId", "EntityDefinitionId", "PermissionType")
+                    b.HasIndex("FieldDefinitionId");
+
+                    b.HasIndex("RoleId", "EntityDefinitionId", "FieldDefinitionId", "PermissionType")
                         .IsUnique();
 
                     b.ToTable("PermissionRules");
+                });
+
+            modelBuilder.Entity("Hera.Core.Permissions.SecurityVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ModifiedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("SecurityVersions");
                 });
 
             modelBuilder.Entity("Hera.Core.Auth.UserRole", b =>
@@ -500,11 +524,18 @@ namespace Hera.Infrastructure.Migrations
 
             modelBuilder.Entity("Hera.Core.Permissions.PermissionRule", b =>
                 {
+                    b.HasOne("Hera.Core.Metadata.FieldDefinition", "FieldDefinition")
+                        .WithMany()
+                        .HasForeignKey("FieldDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("Hera.Core.Auth.Role", "Role")
                         .WithMany()
                         .HasForeignKey("RoleId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("FieldDefinition");
 
                     b.Navigation("Role");
                 });

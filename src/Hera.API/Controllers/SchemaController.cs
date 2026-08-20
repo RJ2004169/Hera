@@ -2,18 +2,34 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Hera.Infrastructure;
 using Hera.Core.Metadata;
+using Microsoft.AspNetCore.Authorization;
+using Hera.Core.Permissions;
+using Hera.Infrastructure.Services;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 
 namespace Hera.API.Controllers;
 
 [ApiController]
 [Route("api/meta/{entity}")]
+[Authorize]
 public class SchemaController : ControllerBase
 {
     private readonly HeraDbContext _context;
+    private readonly IPermissionService _permissionService;
 
-    public SchemaController(HeraDbContext context)
+    public SchemaController(HeraDbContext context, IPermissionService permissionService)
     {
         _context = context;
+        _permissionService = permissionService;
+    }
+
+    private Guid? GetUserId()
+    {
+        var subject = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value
+                      ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+        return Guid.TryParse(subject, out var userId) ? userId : null;
     }
 
     /// <summary>
@@ -24,6 +40,12 @@ public class SchemaController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetDataSchema(string entity)
     {
+        var userId = GetUserId();
+        if (userId == null)
+        {
+            return Unauthorized(new { error = "User ID not found in token" });
+        }
+
         var entityDef = await _context.EntityDefinitions
             .Include(e => e.Fields)
             .FirstOrDefaultAsync(e => e.Name == entity);
@@ -33,9 +55,25 @@ public class SchemaController : ControllerBase
             return NotFound(new { error = $"Entity '{entity}' not found" });
         }
 
+        var access = await _permissionService.GetAccessAsync(userId.Value, entity);
+        if (!access.Allows(PermissionType.Read))
+        {
+            return StatusCode(403, new { error = "Access denied" });
+        }
+
+        var readable = access.AllowedFields(PermissionType.Read);
+        var writable = access.Allows(PermissionType.Write)
+            ? access.AllowedFields(PermissionType.Write)
+            : EmptyFieldSet;
+
+        // Fields the caller cannot read are left out entirely rather than returned as
+        // "hidden". Naming them would confirm they exist, which the renderer has no use for.
         var fields = entityDef.Fields
+            .Where(f => readable == null || readable.Contains(f.FieldName))
             .OrderBy(f => f.SortOrder)
-            .Select(f => BuildFieldSchema(f))
+            .Select(f => BuildFieldSchema(
+                f,
+                writable == null || writable.Contains(f.FieldName) ? "write" : "read"))
             .ToList();
 
         return Ok(new
@@ -106,7 +144,10 @@ public class SchemaController : ControllerBase
         });
     }
 
-    private object BuildFieldSchema(FieldDefinition f)
+    /// <summary>An entity-level grant the caller lacks means no field is writable.</summary>
+    private static readonly IReadOnlySet<string> EmptyFieldSet = new HashSet<string>();
+
+    private object BuildFieldSchema(FieldDefinition f, string access)
     {
         var schema = new Dictionary<string, object?>
         {
@@ -114,7 +155,9 @@ public class SchemaController : ControllerBase
             ["label"] = f.Label,
             ["fieldType"] = f.FieldType.ToString(),
             ["required"] = f.IsRequired,
-            ["readOnly"] = f.IsReadOnly
+            // Read-only by declaration, or read-only because permissions say so.
+            ["readOnly"] = f.IsReadOnly || access == "read",
+            ["access"] = access
         };
 
         if (f.DefaultValue != null) schema["default"] = f.DefaultValue;

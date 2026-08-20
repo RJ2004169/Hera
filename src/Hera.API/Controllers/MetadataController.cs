@@ -1,11 +1,13 @@
 using Microsoft.AspNetCore.Mvc;
 using Hera.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Authorization;
 
 namespace Hera.API.Controllers;
 
 [ApiController]
 [Route("[controller]")]
+[Authorize]
 public class MetadataController : ControllerBase
 {
     private readonly HeraDbContext _context;

@@ -23,6 +23,7 @@ public class HeraDbContext : DbContext
 
     // Permissions
     public DbSet<PermissionRule> PermissionRules => Set<PermissionRule>();
+    public DbSet<SecurityVersion> SecurityVersions => Set<SecurityVersion>();
 
     // Form Layout
     public DbSet<FormLayout> FormLayouts => Set<FormLayout>();
@@ -127,15 +128,27 @@ public class HeraDbContext : DbContext
         modelBuilder.Entity<PermissionRule>(entity =>
         {
             entity.HasKey(e => e.Id);
-            entity.HasIndex(e => new { e.RoleId, e.EntityDefinitionId, e.PermissionType }).IsUnique();
+            entity.HasIndex(e => new { e.RoleId, e.EntityDefinitionId, e.FieldDefinitionId, e.PermissionType })
+                .IsUnique();
             entity.Property(e => e.PermissionType).IsRequired();
-            entity.Property(e => e.GrantLevel).HasDefaultValue(GrantLevel.All);
+            entity.Property(e => e.ConditionExpression).HasMaxLength(1000);
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.ModifiedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.HasOne(e => e.Role)
                 .WithMany()
                 .HasForeignKey(e => e.RoleId)
                 .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.FieldDefinition)
+                .WithMany()
+                .HasForeignKey(e => e.FieldDefinitionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<SecurityVersion>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Version).IsConcurrencyToken();
+            entity.Property(e => e.ModifiedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
     }
 

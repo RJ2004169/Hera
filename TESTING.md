@@ -1,0 +1,148 @@
+# Manual Test Checklist
+
+A running list of things built but not yet confirmed by a human. I verify what I can
+programmatically (noted per item), but some things only a person can judge — anything
+visual, anything about whether the behaviour is actually what you wanted.
+
+**Legend**
+- `[ ]` not yet checked by you
+- `[x]` you confirmed it
+- **auto-verified** — I proved this with a script or test; your pass is a sanity check, not a hunt
+- **needs eyes** — nothing automated covers this; genuinely unverified
+
+Setup for API items: `docker compose up -d`, then `dotnet run --project src/Hera.API`.
+Use `hera-api.http` with the REST Client extension — the Swagger UI Authorize button
+does not attach the header in this environment.
+Frontend: `cd web && npm run dev`, then http://localhost:5173.
+
+---
+
+## Form validation (Phase 4B follow-up)
+
+**needs eyes** — no automated coverage; the rules are heuristic in one place.
+
+- [ ] Leave a required field (First Name) empty, tab out → inline error under the field, red border
+- [ ] Fix it → error clears as you type, without needing to blur again
+- [ ] Type `notanemail` in Email, tab out → format error appears
+- [ ] Type a valid email → error clears
+- [ ] Click Save with several fields invalid → all errors appear at once, banner counts them
+- [ ] Save with everything valid → saves and returns to the list
+
+Worth a specific look: **email detection is a heuristic** on the field name/label
+containing "email", because `FieldDefinition` carries no format metadata. If you add a
+field like `contact_email` it will validate as an email; a field like `mail_code` will not.
+Tell me if that guess is wrong for how you want fields named — the principled fix is a
+`format` property on `FieldDefinition`.
+
+## Text contrast (Phase 4B follow-up)
+
+**needs eyes** — this is entirely a judgement call.
+
+- [ ] Login page, list view, and form are all readable
+- [ ] **Set your OS to dark mode and reload.** This was the actual bug: the Vite scaffold
+      shipped a `prefers-color-scheme: dark` palette that turned headings near-white on our
+      light background. The app is now pinned to a light theme regardless of OS setting.
+- [ ] Form inputs have dark text on white, not the browser's dark-mode control styling
+- [ ] Placeholder text and the credential hint under the login form are readable
+
+## Query parameters (Phase 2 completion)
+
+**auto-verified** — I confirmed each of these against Postgres. Re-check only if something
+looks off. Examples are at the bottom of `hera-api.http`.
+
+- [ ] `?filter=first_name=='Alice'` returns only matches (previously filters were ignored entirely)
+- [ ] `?limit=2` returns 2 rows with `hasMore: true`
+- [ ] Paging with `cursor=` walks every record once — no duplicates, no gaps
+- [ ] `?sort=-first_name` reverses order, and paging still works descending
+- [ ] Filtering on `phone` works (it lives in JSONB, not a real column)
+- [ ] `?filter=nope=='x'` returns 400, not 500
+
+Security checks, all returning 400 with the table intact:
+- [ ] `?sort=first_name"; DROP TABLE ent_contact; --`
+- [ ] `?fields=id,"; DROP TABLE ent_contact; --`
+
+## Permissions (Phase 3A)
+
+**auto-verified** for the entity level.
+
+- [ ] Log in as `guest@hera.local` / `guest123` → can read, cannot create (403)
+- [ ] Log in as `user@hera.local` / `user123` → can create, cannot delete (403)
+- [ ] Log in as `admin@hera.local` / `admin123` → everything works
+
+## Schema endpoints (Phase 4A)
+
+**auto-verified**.
+
+- [ ] `GET /api/meta/contact` returns fields with types and required flags
+- [ ] `GET /api/meta/contact/layout/Form` returns sections with their fields
+
+## CRUD round trip
+
+**auto-verified** after the JSONB and quote-corruption fixes.
+
+- [ ] Create a contact **with a phone number** (this used to fail — phone is JSONB-backed)
+- [ ] Open it for editing → phone loads with its saved value
+- [ ] Change nothing, Save, reopen → no `\"` corruption creeping into the text
+- [ ] Edit only the name, Save → phone survives untouched
+
+## Authentication (security fix)
+
+**auto-verified** — I confirmed the bypass and then confirmed the fix. Worth re-running
+yourself because of what it was.
+
+Tokens were unsigned base64, and `/debug/users` was unauthenticated and returned user ids
+*and* password hashes. Chaining those gave full admin access with no credentials. Tokens
+are now signed JWTs and `/debug/users` is gone.
+
+- [ ] `curl http://localhost:5203/debug/users` → 404
+- [ ] A hand-made token `base64("sub=<any-guid>|role=Admin")` → 401
+- [ ] Logging in normally still works, and the token now looks like a JWT (`eyJ...`)
+- [ ] Editing a real token's signature → 401
+- [ ] `GET /Metadata/entities` without a token → 401 (was open)
+
+**Your call needed:** `Jwt:SigningKey` is set in `appsettings.Development.json` with an
+obvious dev placeholder. For anything deployed, set it via environment
+(`HERA_JWT_SIGNINGKEY`) — the API refuses to start outside Development without one.
+
+## Field-level and row-level permissions (Phase 3B)
+
+**auto-verified** end to end. The Guest role is seeded narrowed on both axes: it may read
+only `first_name`/`last_name`, and only rows where `last_name == 'Test'`.
+
+- [ ] Log in as guest → list shows only "Test" rows, and no email/phone column
+- [ ] Log in as admin → all rows, all fields
+- [ ] As guest, `?filter=email=='x'` → 400 "Unknown field" (it exists but is hidden; saying
+      so would confirm it)
+- [ ] As guest, `?sort=email` → 400
+- [ ] As guest, `?fields=first_name,email` → returns first_name only, no error
+- [ ] As guest, fetch a hidden row by its id directly → 404
+- [ ] `GET /api/meta/contact` as guest → only two fields, each marked `"access": "read"`
+
+The row rule (`last_name == 'Test'`) is a **demo, not a policy**. A realistic ownership
+rule (`owner_id == current_user`) needs an owner column on the entity — a schema decision
+I did not want to make unilaterally. The compiled-SQL path is identical either way.
+
+## List pagination (frontend)
+
+**needs eyes**.
+
+- [ ] Create more than 25 contacts → list shows 25 with a "Load more" button
+- [ ] "Load more" appends the next page without repeating or skipping rows
+- [ ] Row count reads "N records so far" while more remain
+
+---
+
+## Known gaps, deliberately not built yet
+
+Not bugs — scope I have not reached. Listed so nothing gets mistaken for broken.
+
+- `expand=` (inlining Link fields as joins) is unbuilt
+- Table / child-table fields are unbuilt on both backend and frontend
+- No server-side validation: the API accepts values the browser would reject.
+  Client-side validation is a convenience, not a guarantee — anything hitting the API
+  directly bypasses it entirely. This is Phase 5.
+- Workflow (Draft/Submitted/Cancelled) is unbuilt — Phase 6
+- Admin UI for defining entities is unbuilt — Phase 7
+- No refresh tokens: access tokens last 60 minutes and then you log in again
+- `/auth/login` issues tokens directly instead of going through OpenIddict, so there are
+  two auth systems configured where there should be one. See ARCHITECTURE_NOTES.md.

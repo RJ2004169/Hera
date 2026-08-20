@@ -38,19 +38,49 @@ public class ExpressionSqlCompiler
 
     public static bool IsSystemColumn(string name) => SystemColumns.Contains(name);
 
+    /// <summary>
+    /// Every identifier an expression mentions. Used to check a filter against the fields
+    /// a caller may read — without it, someone could narrow in on a hidden field's value
+    /// by filtering on it and watching which rows come back.
+    /// </summary>
+    public static IReadOnlySet<string> ReferencedFields(Expression expression)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Collect(expression, names);
+        return names;
+    }
+
+    private static void Collect(Expression expression, HashSet<string> names)
+    {
+        switch (expression)
+        {
+            case FieldExpression field:
+                names.Add(field.FieldName);
+                break;
+            case BinaryExpression binary:
+                Collect(binary.Left, names);
+                Collect(binary.Right, names);
+                break;
+        }
+    }
+
     private readonly Dictionary<string, FieldDefinition> _fields;
     private readonly Dictionary<string, object> _parameters;
+    private readonly IReadOnlyDictionary<string, object> _contextVariables;
     private readonly string _paramPrefix;
     private int _paramIndex;
 
     public ExpressionSqlCompiler(
         IEnumerable<FieldDefinition> fields,
         Dictionary<string, object> parameters,
-        string paramPrefix = "flt")
+        string paramPrefix = "flt",
+        IReadOnlyDictionary<string, object>? contextVariables = null)
     {
         _fields = fields.ToDictionary(f => f.FieldName, StringComparer.OrdinalIgnoreCase);
         _parameters = parameters;
         _paramPrefix = paramPrefix;
+        _contextVariables = contextVariables
+            ?? new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
     }
 
     public string Compile(Expression expression) => CompileNode(expression);
@@ -114,6 +144,11 @@ public class ExpressionSqlCompiler
     {
         return expression switch
         {
+            // A context variable such as current_user parses as an identifier, so it is
+            // checked before falling through to column resolution. It binds as a value,
+            // never as a column name.
+            FieldExpression ctx when _contextVariables.ContainsKey(ctx.FieldName)
+                => BindParameter(_contextVariables[ctx.FieldName]),
             FieldExpression field => CompileColumnReference(field.FieldName),
             LiteralExpression literal => CompileLiteral(literal, context),
             BinaryExpression => throw new ExpressionCompilationException(
@@ -170,9 +205,12 @@ public class ExpressionSqlCompiler
     };
 
     private string CompileLiteral(LiteralExpression literal, FieldDefinition? context)
+        => BindParameter(CoerceLiteral(literal.Value, context));
+
+    private string BindParameter(object value)
     {
         var name = $"{_paramPrefix}{_paramIndex++}";
-        _parameters[name] = CoerceLiteral(literal.Value, context);
+        _parameters[name] = value;
         return $"@{name}";
     }
 

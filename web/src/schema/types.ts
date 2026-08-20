@@ -65,5 +65,6 @@ export interface ListResponse {
   entity: string;
   count: number;
   hasMore: boolean;
+  nextCursor: string | null;
   records: RecordData[];
 }

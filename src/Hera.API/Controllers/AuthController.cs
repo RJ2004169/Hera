@@ -1,9 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Hera.Core.Auth;
+using Hera.Auth;
 using Hera.Infrastructure;
 using System.Security.Cryptography;
-using System.Text;
 
 namespace Hera.API.Controllers;
 
@@ -12,12 +11,17 @@ namespace Hera.API.Controllers;
 public class AuthController : ControllerBase
 {
     private readonly HeraDbContext _context;
+    private readonly JwtTokenService _tokens;
 
-    public AuthController(HeraDbContext context)
+    public AuthController(HeraDbContext context, JwtTokenService tokens)
     {
         _context = context;
+        _tokens = tokens;
     }
 
+    // Note: this endpoint issues tokens directly rather than going through OpenIddict's
+    // token endpoint, which is the eventual plan. Worth consolidating so there is one
+    // auth path rather than two — see PHASE4_PLAN / architecture notes.
     [HttpPost("login")]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
@@ -30,42 +34,38 @@ public class AuthController : ControllerBase
             .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Email == request.Email && u.IsActive);
 
-        if (user == null || !VerifyPassword(request.Password, user.PasswordHash))
+        // Verify a hash even when the user does not exist, so the response time does not
+        // reveal which emails are registered.
+        var hashToCheck = user?.PasswordHash ?? DummyHash;
+        var passwordMatches = VerifyPassword(request.Password, hashToCheck);
+
+        if (user == null || !passwordMatches)
         {
             return Unauthorized(new { error = "Invalid credentials" });
         }
 
-        var userRoles = await _context.UserRoles
+        var roles = await _context.UserRoles
             .Where(ur => ur.UserId == user.Id)
             .Include(ur => ur.Role)
             .AsNoTracking()
+            .Select(ur => ur.Role.Name)
             .ToListAsync();
 
-        var token = GenerateToken(user, userRoles.Select(ur => ur.Role.Name).ToList());
+        var (token, expiresAt) = _tokens.Issue(user.Id, user.Email, roles);
 
-        return Ok(new { token, user = new { user.Id, user.Email } });
+        return Ok(new
+        {
+            token,
+            expiresAt,
+            user = new { user.Id, user.Email }
+        });
     }
 
-    private string GenerateToken(User user, List<string> roles)
-    {
-        // For Phase 0, return a simple JWT-like token
-        // In a real implementation, use System.IdentityModel.Tokens.Jwt
-        var claims = new List<string>
-        {
-            $"sub={user.Id}",
-            $"email={user.Email}",
-            $"iat={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}"
-        };
+    /// <summary>A well-formed hash that no password matches, for the timing-equalising path.</summary>
+    private static readonly string DummyHash =
+        Convert.ToBase64String(new byte[16]) + ":" + Convert.ToBase64String(new byte[20]);
 
-        foreach (var role in roles)
-        {
-            claims.Add($"role={role}");
-        }
-
-        return Base64Encode(string.Join("|", claims));
-    }
-
-    private bool VerifyPassword(string password, string hash)
+    private static bool VerifyPassword(string password, string hash)
     {
         try
         {
@@ -73,24 +73,17 @@ public class AuthController : ControllerBase
             if (parts.Length != 2) return false;
 
             var salt = Convert.FromBase64String(parts[0]);
-            var storedHash = parts[1];
+            var storedHash = Convert.FromBase64String(parts[1]);
 
-            using (var rfc2898DeriveBytes = new Rfc2898DeriveBytes(password, salt, 10000, HashAlgorithmName.SHA256))
-            {
-                var computedHash = Convert.ToBase64String(rfc2898DeriveBytes.GetBytes(20));
-                return storedHash == computedHash;
-            }
+            using var derive = new Rfc2898DeriveBytes(password, salt, 10000, HashAlgorithmName.SHA256);
+            var computed = derive.GetBytes(20);
+
+            return CryptographicOperations.FixedTimeEquals(computed, storedHash);
         }
         catch
         {
             return false;
         }
-    }
-
-    private string Base64Encode(string plainText)
-    {
-        var plainTextBytes = Encoding.UTF8.GetBytes(plainText);
-        return Convert.ToBase64String(plainTextBytes);
     }
 }
 

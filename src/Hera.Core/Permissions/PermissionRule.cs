@@ -1,4 +1,5 @@
 using Hera.Core.Auth;
+using Hera.Core.Metadata;
 
 namespace Hera.Core.Permissions;
 
@@ -11,23 +12,45 @@ public enum PermissionType
     Submit
 }
 
-public enum GrantLevel
-{
-    None,    // No access
-    Own,     // Only own records (for row-level later)
-    All      // All records
-}
-
+/// <summary>
+/// A single grant. The model is grant-only and default-deny: nothing is permitted
+/// unless some rule allows it, and there are no deny rules to reason about. A user's
+/// access is the union of the grants their roles carry.
+///
+/// One shape covers all three levels:
+///   entity-level  — <see cref="FieldDefinitionId"/> null, <see cref="ConditionExpression"/> null
+///   field-level   — <see cref="FieldDefinitionId"/> set
+///   row-level     — <see cref="ConditionExpression"/> set on an entity-level rule
+/// </summary>
 public class PermissionRule
 {
     public Guid Id { get; set; }
+
     public Guid RoleId { get; set; }
-    public Guid? EntityDefinitionId { get; set; } // null = all entities
+
+    /// <summary>Null means the rule applies to every entity.</summary>
+    public Guid? EntityDefinitionId { get; set; }
+
+    /// <summary>
+    /// Null means the rule is entity-level. When a role has any field-level rules for an
+    /// entity and permission, that role's grant narrows to exactly those fields — field
+    /// rules restrict, they never extend a grant the entity level did not already give.
+    /// </summary>
+    public Guid? FieldDefinitionId { get; set; }
+
     public PermissionType PermissionType { get; set; }
-    public GrantLevel GrantLevel { get; set; } = GrantLevel.All;
+
+    /// <summary>
+    /// A "simple" grammar expression limiting which rows the grant covers, compiled to a
+    /// SQL WHERE predicate so filtering happens in the database rather than after fetching.
+    /// Supports the context variable <c>current_user</c>. Null means all rows.
+    /// Only meaningful on entity-level rules.
+    /// </summary>
+    public string? ConditionExpression { get; set; }
+
     public DateTime CreatedAt { get; set; }
     public DateTime ModifiedAt { get; set; }
 
-    // Navigation properties
     public Role Role { get; set; } = null!;
+    public FieldDefinition? FieldDefinition { get; set; }
 }

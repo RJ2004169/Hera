@@ -37,8 +37,10 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 builder.Services.AddControllers();
-builder.Services.AddHeraOpenIddict();
+builder.Services.AddHeraAuth();
 builder.Services.AddScoped<TableGenerationService>();
+builder.Services.AddMemoryCache();
+builder.Services.AddScoped<ISecurityVersionProvider, SecurityVersionProvider>();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
 builder.Services.AddScoped<FormLayoutService>();
 
@@ -303,10 +305,36 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             new PermissionRule { Id = Guid.NewGuid(), RoleId = userRoleId, EntityDefinitionId = contactEntityId, PermissionType = PermissionType.Create },
         };
 
-        // Guest: Read-only on contact
+        // Guest: read-only, and deliberately narrowed on both axes so the field-level and
+        // row-level machinery has something to exercise.
+        //
+        // Field-level: because this role declares field rules, its grant narrows to exactly
+        // those fields — Guest sees names but not email or phone.
+        //
+        // Row-level: a demo condition, not a realistic policy. A realistic ownership rule
+        // (owner_id == current_user) needs an owner column on the entity, which is a schema
+        // decision not yet made. The compiled-SQL path is the same either way.
+        var firstNameField = contactFields.First(f => f.FieldName == "first_name");
+        var lastNameField = contactFields.First(f => f.FieldName == "last_name");
+
         var guestPerms = new[]
         {
-            new PermissionRule { Id = Guid.NewGuid(), RoleId = guestRoleId, EntityDefinitionId = contactEntityId, PermissionType = PermissionType.Read },
+            new PermissionRule
+            {
+                Id = Guid.NewGuid(), RoleId = guestRoleId, EntityDefinitionId = contactEntityId,
+                PermissionType = PermissionType.Read,
+                ConditionExpression = "last_name == 'Test'"
+            },
+            new PermissionRule
+            {
+                Id = Guid.NewGuid(), RoleId = guestRoleId, EntityDefinitionId = contactEntityId,
+                FieldDefinitionId = firstNameField.Id, PermissionType = PermissionType.Read
+            },
+            new PermissionRule
+            {
+                Id = Guid.NewGuid(), RoleId = guestRoleId, EntityDefinitionId = contactEntityId,
+                FieldDefinitionId = lastNameField.Id, PermissionType = PermissionType.Read
+            },
         };
 
         foreach (var perm in adminPerms.Concat(userPerms).Concat(guestPerms))

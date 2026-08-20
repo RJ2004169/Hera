@@ -353,3 +353,34 @@ textarea::placeholder {
   text-align: center;
   color: var(--text-secondary);
 }
+
+.list-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 1rem;
+}
+
+.list-footer .row-count {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.list-footer button {
+  padding: 0.45rem 1rem;
+  background: var(--surface);
+  color: var(--primary);
+  border: 1px solid var(--primary);
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.list-footer button:hover:not(:disabled) {
+  background: #eff4ff;
+}
+
+.list-footer button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

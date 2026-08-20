@@ -28,6 +28,8 @@ public class QueryBuilder
     private readonly Dictionary<string, object> _parameters = new();
 
     private string? _whereFragment;
+    private string? _permissionFragment;
+    private IReadOnlySet<string>? _readableFields;
     private IReadOnlyList<string?>? _cursorValues;
     private int _limit = DefaultLimit;
 
@@ -40,6 +42,12 @@ public class QueryBuilder
 
     /// <summary>Page size actually in effect, after clamping.</summary>
     public int EffectiveLimit => _limit;
+
+    /// <summary>
+    /// The bound parameters for the statement being built. Exposed so a permission
+    /// predicate compiled outside this class can bind its values into the same command.
+    /// </summary>
+    public Dictionary<string, object> Parameters => _parameters;
 
     /// <summary>
     /// The sort keys used for both ORDER BY and the pagination cursor. An <c>id</c> key is
@@ -59,11 +67,40 @@ public class QueryBuilder
         }
     }
 
+    /// <summary>
+    /// Narrows every subsequent operation to the fields a caller may read. Null means no
+    /// field-level restriction applies. Must be set before SelectFields, Filter, or Sort.
+    /// </summary>
+    public QueryBuilder RestrictToFields(IReadOnlySet<string>? readable)
+    {
+        _readableFields = readable;
+        return this;
+    }
+
+    private bool IsReadable(string fieldName)
+        => _readableFields == null
+           || ExpressionSqlCompiler.IsSystemColumn(fieldName)
+           || _readableFields.Contains(fieldName);
+
+    /// <summary>
+    /// Rejects a hidden field using the same message as a field that does not exist.
+    /// Distinguishing the two would confirm the field is there, which is itself a leak.
+    /// </summary>
+    private void RequireReadable(string fieldName)
+    {
+        if (!IsReadable(fieldName))
+        {
+            throw new ExpressionCompilationException($"Unknown field '{fieldName}'.");
+        }
+    }
+
     public QueryBuilder SelectFields(List<string>? fieldNames)
     {
         if (fieldNames == null || fieldNames.Count == 0)
         {
-            _selectedFields.AddRange(_fields.Where(f => f.InListView).Select(f => f.FieldName));
+            _selectedFields.AddRange(_fields
+                .Where(f => f.InListView && IsReadable(f.FieldName))
+                .Select(f => f.FieldName));
         }
         else
         {
@@ -71,7 +108,13 @@ public class QueryBuilder
             {
                 // Validates the identifier and throws on anything unrecognised.
                 ExpressionSqlCompiler.ResolveColumn(name, _fieldLookup);
-                _selectedFields.Add(name);
+
+                // An explicitly requested but unreadable field is dropped rather than
+                // refused, so a caller asking for a wide field list still gets a response.
+                if (IsReadable(name))
+                {
+                    _selectedFields.Add(name);
+                }
             }
         }
         return this;
@@ -94,6 +137,12 @@ public class QueryBuilder
             throw new ExpressionCompilationException($"Invalid filter expression: {ex.Message}");
         }
 
+        // Filtering on a field the caller cannot read would leak its values a row at a time.
+        foreach (var referenced in ExpressionSqlCompiler.ReferencedFields(ast))
+        {
+            RequireReadable(referenced);
+        }
+
         var compiler = new ExpressionSqlCompiler(_fields, _parameters);
         _whereFragment = compiler.Compile(ast);
         return this;
@@ -109,6 +158,8 @@ public class QueryBuilder
         foreach (var sort in sortFields)
         {
             ExpressionSqlCompiler.ResolveColumn(sort.Field, _fieldLookup);
+            // Ordering by a hidden field leaks its relative values.
+            RequireReadable(sort.Field);
             _sortFields.Add(sort);
         }
         return this;
@@ -127,6 +178,27 @@ public class QueryBuilder
     }
 
     /// <summary>
+    /// Restricts every statement this builder produces to the rows a user may touch.
+    /// Applied as a WHERE predicate so the database does the filtering — rows the caller
+    /// cannot see are never fetched, and an update or delete cannot reach past it.
+    /// </summary>
+    public QueryBuilder PermissionPredicate(string? sql)
+    {
+        _permissionFragment = sql;
+        return this;
+    }
+
+    private string WhereClause(params string?[] extraClauses)
+    {
+        var clauses = new List<string>();
+        if (_permissionFragment != null) clauses.Add(_permissionFragment);
+        if (_whereFragment != null) clauses.Add(_whereFragment);
+        clauses.AddRange(extraClauses.Where(c => c != null)!);
+
+        return clauses.Count == 0 ? string.Empty : " WHERE " + string.Join(" AND ", clauses);
+    }
+
+    /// <summary>
     /// Builds the pagination token for the row that ended the current page.
     /// </summary>
     public string BuildCursorFor(IReadOnlyDictionary<string, object> record)
@@ -142,22 +214,7 @@ public class QueryBuilder
         var sql = new StringBuilder();
         sql.Append($"SELECT {BuildColumnList()} FROM \"{_entity.TableName}\"");
 
-        var clauses = new List<string>();
-        if (_whereFragment != null)
-        {
-            clauses.Add(_whereFragment);
-        }
-
-        var keyset = BuildKeysetPredicate();
-        if (keyset != null)
-        {
-            clauses.Add(keyset);
-        }
-
-        if (clauses.Count > 0)
-        {
-            sql.Append(" WHERE ").Append(string.Join(" AND ", clauses));
-        }
+        sql.Append(WhereClause(BuildKeysetPredicate()));
 
         sql.Append(" ORDER BY ");
         sql.Append(string.Join(", ", SortKeys.Select(key =>
@@ -171,8 +228,8 @@ public class QueryBuilder
 
     public (string Sql, Dictionary<string, object> Parameters) BuildSelectByIdQuery(Guid id)
     {
-        var sql = $"SELECT {BuildColumnList()} FROM \"{_entity.TableName}\" WHERE \"id\" = @id";
         _parameters["id"] = id;
+        var sql = $"SELECT {BuildColumnList()} FROM \"{_entity.TableName}\"{WhereClause("\"id\" = @id")}";
         return (sql, _parameters);
     }
 
@@ -253,14 +310,14 @@ public class QueryBuilder
         _parameters["modified_at"] = DateTime.UtcNow;
         _parameters["id"] = id;
 
-        var sql = $"UPDATE \"{_entity.TableName}\" SET {string.Join(", ", setClauses)} WHERE \"id\" = @id";
+        var sql = $"UPDATE \"{_entity.TableName}\" SET {string.Join(", ", setClauses)}{WhereClause("\"id\" = @id")}";
         return (sql, _parameters);
     }
 
     public (string Sql, Dictionary<string, object> Parameters) BuildDeleteQuery(Guid id)
     {
-        var sql = $"DELETE FROM \"{_entity.TableName}\" WHERE \"id\" = @id";
         _parameters["id"] = id;
+        var sql = $"DELETE FROM \"{_entity.TableName}\"{WhereClause("\"id\" = @id")}";
         return (sql, _parameters);
     }
 
