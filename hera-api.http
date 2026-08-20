@@ -309,3 +309,95 @@ Content-Type: application/json
 {
   "first_name": "NoHeader"
 }
+
+### =====================================
+### AGGREGATE RULES OVER CHILD ROWS
+### =====================================
+### A rule on a Table field folds its own child rows. This is what a general ledger needs,
+### and equally what an invoice total needs. Validation only — an aggregate in a filter
+### would require a correlated subquery and is refused.
+
+### Define a journal entry through the admin API: child, parent, and a balance rule.
+POST {{baseUrl}}/api/admin/entities
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "journal_line", "label": "Journal Line", "moduleId": "{{moduleId}}", "isChildTable": true }
+
+###
+POST {{baseUrl}}/api/admin/entities/journal_line/fields
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "fieldName": "account", "label": "Account", "fieldType": "Data", "isRequired": true, "inListView": true }
+
+###
+POST {{baseUrl}}/api/admin/entities/journal_line/fields
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "fieldName": "debit", "label": "Debit", "fieldType": "Currency", "inListView": true }
+
+###
+POST {{baseUrl}}/api/admin/entities/journal_line/fields
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "fieldName": "credit", "label": "Credit", "fieldType": "Currency", "inListView": true }
+
+###
+POST {{baseUrl}}/api/admin/entities
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "name": "journal_entry", "label": "Journal Entry", "moduleId": "{{moduleId}}", "isSubmittable": true }
+
+###
+POST {{baseUrl}}/api/admin/entities/journal_entry/fields
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "fieldName": "narration", "label": "Narration", "fieldType": "Data", "isRequired": true, "inListView": true }
+
+### The balance rule, authored like any other field rule
+POST {{baseUrl}}/api/admin/entities/journal_entry/fields
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "fieldName": "lines",
+  "label": "Lines",
+  "fieldType": "Table",
+  "options": "journal_line",
+  "validationExpression": "sum(lines.debit) == sum(lines.credit)"
+}
+
+### Balanced — accepted
+POST {{baseUrl}}/api/v1/data/journal_entry
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "narration": "Rent for August",
+  "lines": [
+    { "account": "Rent Expense", "debit": 100, "credit": 0 },
+    { "account": "Bank",         "debit": 0,   "credit": 100 }
+  ]
+}
+
+### Unbalanced — refused, quoting the rule
+POST {{baseUrl}}/api/v1/data/journal_entry
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "narration": "Does not balance",
+  "lines": [
+    { "account": "Rent Expense", "debit": 100, "credit": 0 },
+    { "account": "Bank",         "debit": 0,   "credit": 90 }
+  ]
+}
+
+### An aggregate in a filter is refused rather than half-supported
+GET {{baseUrl}}/api/v1/data/journal_entry?filter=sum(lines.debit)>50
+Authorization: Bearer {{token}}
