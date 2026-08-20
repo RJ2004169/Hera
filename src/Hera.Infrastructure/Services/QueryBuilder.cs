@@ -1,6 +1,7 @@
 using Hera.Core.Expressions;
 using Hera.Core.Metadata;
 using System.Text;
+using System.Text.Json;
 
 namespace Hera.Infrastructure.Services;
 
@@ -146,16 +147,30 @@ public class QueryBuilder
         paramNames.Add("@modified_at");
         _parameters["modified_at"] = DateTime.UtcNow;
 
-        // Add field values
+        // Add field values, routing JsonbKey fields into custom_data instead of literal columns
+        var jsonbValues = new Dictionary<string, object?>();
         foreach (var (key, value) in values)
         {
             var field = _fields.FirstOrDefault(f => f.FieldName == key);
             if (field == null) continue;
 
+            if (field.StorageMode == StorageMode.JsonbKey)
+            {
+                jsonbValues[key] = value;
+                continue;
+            }
+
             columns.Add($"\"{key}\"");
             var paramName = $"@{key}";
             paramNames.Add(paramName);
             _parameters[paramName] = value ?? DBNull.Value;
+        }
+
+        if (jsonbValues.Count > 0)
+        {
+            columns.Add("\"custom_data\"");
+            paramNames.Add("@custom_data::jsonb");
+            _parameters["custom_data"] = JsonSerializer.Serialize(jsonbValues);
         }
 
         sql.Append(string.Join(", ", columns));
@@ -173,14 +188,28 @@ public class QueryBuilder
         sql.Append($"UPDATE \"{_entity.TableName}\" SET ");
 
         var setClauses = new List<string>();
+        var jsonbValues = new Dictionary<string, object?>();
         foreach (var (key, value) in values)
         {
             var field = _fields.FirstOrDefault(f => f.FieldName == key);
             if (field == null) continue;
 
+            if (field.StorageMode == StorageMode.JsonbKey)
+            {
+                jsonbValues[key] = value;
+                continue;
+            }
+
             var paramName = $"@{key}";
             setClauses.Add($"\"{key}\" = {paramName}");
             _parameters[paramName] = value ?? DBNull.Value;
+        }
+
+        if (jsonbValues.Count > 0)
+        {
+            // Merge (not overwrite) so keys not present in this update are preserved
+            setClauses.Add("\"custom_data\" = COALESCE(\"custom_data\", '{}'::jsonb) || @custom_data::jsonb");
+            _parameters["custom_data"] = JsonSerializer.Serialize(jsonbValues);
         }
 
         // Always update modified_at
@@ -210,11 +239,24 @@ public class QueryBuilder
             return "*";
         }
 
-        // Return selected columns (always include id)
-        var cols = new HashSet<string> { "id" };
-        foreach (var field in _selectedFields)
+        // Return selected columns (always include id), extracting JsonbKey fields
+        // out of custom_data rather than referencing them as literal columns.
+        var cols = new List<string> { "\"id\"" };
+        var seen = new HashSet<string> { "id" };
+        foreach (var fieldName in _selectedFields)
         {
-            cols.Add($"\"{field}\"");
+            if (!seen.Add(fieldName)) continue;
+
+            var field = _fields.FirstOrDefault(f => f.FieldName == fieldName);
+            if (field?.StorageMode == StorageMode.JsonbKey)
+            {
+                var escaped = fieldName.Replace("'", "''");
+                cols.Add($"\"custom_data\"->>'{escaped}' AS \"{fieldName}\"");
+            }
+            else
+            {
+                cols.Add($"\"{fieldName}\"");
+            }
         }
 
         return string.Join(", ", cols);

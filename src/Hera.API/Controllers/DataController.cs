@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Hera.Infrastructure;
 using Hera.Infrastructure.Services;
+using System.Text.Json;
 
 namespace Hera.API.Controllers;
 
@@ -53,6 +54,39 @@ public class DataController : ControllerBase
     }
 
     private IActionResult DenyAccess() => StatusCode(403, new { error = "Access denied" });
+
+    /// <summary>
+    /// ASP.NET Core binds a JSON request body to Dictionary&lt;string, object&gt; using boxed
+    /// System.Text.Json.JsonElement values, not native CLR types. Passing a JsonElement straight
+    /// to Npgsql serializes it with its JSON quoting still embedded (e.g. a string becomes
+    /// literally `"John"` including the quote characters in the stored text). Convert every
+    /// value to its natural CLR type before it reaches QueryBuilder.
+    /// </summary>
+    private static Dictionary<string, object> NormalizeValues(Dictionary<string, object> values)
+    {
+        var result = new Dictionary<string, object>();
+        foreach (var (key, value) in values)
+        {
+            result[key] = NormalizeValue(value);
+        }
+        return result;
+    }
+
+    private static object NormalizeValue(object value)
+    {
+        if (value is not JsonElement element)
+            return value;
+
+        return element.ValueKind switch
+        {
+            JsonValueKind.String => element.GetString()!,
+            JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Null => DBNull.Value,
+            _ => element.GetRawText()
+        };
+    }
 
     /// <summary>
     /// GET /api/v1/data/{entity}
@@ -206,7 +240,7 @@ public class DataController : ControllerBase
             }
 
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
-            queryBuilder.SelectFields(null); // All fields
+            queryBuilder.SelectFields(entityDef.Fields.Select(f => f.FieldName).ToList()); // All fields
             var (sql, parameters) = queryBuilder.BuildSelectByIdQuery(id);
 
             var connection = _context.Database.GetDbConnection();
@@ -275,7 +309,7 @@ public class DataController : ControllerBase
             }
 
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
-            var (sql, parameters) = queryBuilder.BuildInsertQuery(values);
+            var (sql, parameters) = queryBuilder.BuildInsertQuery(NormalizeValues(values));
 
             var connection = _context.Database.GetDbConnection();
             await connection.OpenAsync();
@@ -330,7 +364,7 @@ public class DataController : ControllerBase
             }
 
             var queryBuilder = new QueryBuilder(entityDef, entityDef.Fields.ToList());
-            var (sql, parameters) = queryBuilder.BuildUpdateQuery(id, values);
+            var (sql, parameters) = queryBuilder.BuildUpdateQuery(id, NormalizeValues(values));
 
             var connection = _context.Database.GetDbConnection();
             await connection.OpenAsync();

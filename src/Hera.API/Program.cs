@@ -42,6 +42,16 @@ builder.Services.AddScoped<TableGenerationService>();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
 builder.Services.AddScoped<FormLayoutService>();
 
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("HeraWebDev", policy =>
+    {
+        policy.WithOrigins("http://localhost:5173")
+            .AllowAnyHeader()
+            .AllowAnyMethod();
+    });
+});
+
 var app = builder.Build();
 
 // Seed initial data
@@ -67,6 +77,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+app.UseCors("HeraWebDev");
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
