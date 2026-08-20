@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useEntitySchema, useFormLayout } from "../schema/useEntitySchema";
+import { validateAll, validateField } from "../schema/validate";
 import { FieldInput } from "./FieldInput";
 import { api } from "../api/client";
 import type { RecordData } from "../schema/types";
@@ -16,9 +17,10 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
   const { layout, loading: layoutLoading, error: layoutError } = useFormLayout(entity, "Form");
 
   const [values, setValues] = useState<Record<string, unknown>>({});
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [recordLoading, setRecordLoading] = useState(!!recordId);
   const [saving, setSaving] = useState(false);
-  const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const isEditMode = !!recordId;
@@ -44,31 +46,49 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
     return <div className="error">No schema or layout found for "{entity}"</div>;
   }
 
-  const fieldsByName = Object.fromEntries(schema.fields.map((f) => [f.fieldname, f]));
+  const activeSchema = schema;
+  const fieldsByName = Object.fromEntries(activeSchema.fields.map((f) => [f.fieldname, f]));
 
   function handleChange(fieldname: string, value: unknown) {
     setValues((prev) => ({ ...prev, [fieldname]: value }));
+
+    // Once a field has been interacted with, re-validate as the user types so
+    // a visible error clears the moment it is fixed.
+    if (touched[fieldname]) {
+      const field = fieldsByName[fieldname];
+      const message = field ? validateField(field, value) : null;
+      setFieldErrors((prev) => {
+        const next = { ...prev };
+        if (message) next[fieldname] = message;
+        else delete next[fieldname];
+        return next;
+      });
+    }
   }
 
-  function validate(): string[] {
-    const errors: string[] = [];
-    for (const field of schema!.fields) {
-      if (field.required && field.fieldType !== "Check") {
-        const v = values[field.fieldname];
-        if (v === undefined || v === null || v === "") {
-          errors.push(`${field.label} is required`);
-        }
-      }
-    }
-    return errors;
+  function handleBlur(fieldname: string) {
+    setTouched((prev) => ({ ...prev, [fieldname]: true }));
+    const field = fieldsByName[fieldname];
+    const message = field ? validateField(field, values[fieldname]) : null;
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      if (message) next[fieldname] = message;
+      else delete next[fieldname];
+      return next;
+    });
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitError(null);
-    const errors = validate();
-    setValidationErrors(errors);
-    if (errors.length > 0) return;
+
+    const errors = validateAll(activeSchema.fields, values);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      // Mark everything touched so all inline errors become visible at once.
+      setTouched(Object.fromEntries(activeSchema.fields.map((f) => [f.fieldname, true])));
+      return;
+    }
 
     setSaving(true);
     try {
@@ -85,17 +105,17 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
     }
   }
 
+  const errorCount = Object.keys(fieldErrors).length;
+
   return (
-    <form className="form-renderer" onSubmit={handleSubmit}>
+    <form className="form-renderer" onSubmit={handleSubmit} noValidate>
       <h2>
-        {isEditMode ? "Edit" : "New"} {schema.label}
+        {isEditMode ? "Edit" : "New"} {activeSchema.label}
       </h2>
 
-      {validationErrors.length > 0 && (
-        <div className="validation-errors">
-          {validationErrors.map((err) => (
-            <div key={err}>{err}</div>
-          ))}
+      {errorCount > 0 && (
+        <div className="validation-errors" role="alert">
+          Please correct {errorCount} field{errorCount > 1 ? "s" : ""} below.
         </div>
       )}
 
@@ -111,11 +131,13 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
             {section.fields.map((sf) => {
               const field = fieldsByName[sf.fieldname];
               if (!field) return null;
+              const error = fieldErrors[sf.fieldname];
               return (
                 <div
                   key={sf.fieldname}
-                  className="form-field"
+                  className={`form-field${error ? " has-error" : ""}`}
                   style={{ gridColumn: `span ${sf.span}` }}
+                  onBlur={() => handleBlur(sf.fieldname)}
                 >
                   <label>
                     {field.label}
@@ -126,6 +148,7 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
                     value={values[sf.fieldname]}
                     onChange={(v) => handleChange(sf.fieldname, v)}
                   />
+                  {error && <span className="field-error">{error}</span>}
                 </div>
               );
             })}
