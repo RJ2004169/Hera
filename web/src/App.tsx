@@ -6,6 +6,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { EntityListPage } from "./admin/EntityListPage";
 import { EntityEditorPage } from "./admin/EntityEditorPage";
 import { PermissionsPage } from "./admin/PermissionsPage";
+import { AccountingArea } from "./accounting/AccountingPages";
 import type { Capabilities } from "./admin/types";
 import { ListView } from "./components/ListView";
 import { FormRenderer } from "./components/FormRenderer";
@@ -61,8 +62,6 @@ function EntityNav() {
     };
   }, [isAuthenticated]);
 
-  if (entities.length === 0 && !canAdminister) return null;
-
   return (
     <nav className="entity-nav">
       {entities.map((entity) => (
@@ -74,6 +73,13 @@ function EntityNav() {
           {entity.label}
         </NavLink>
       ))}
+
+      <NavLink
+        to="/accounting/chart"
+        className={({ isActive }) => (isActive ? "active" : undefined)}
+      >
+        Accounting
+      </NavLink>
 
       {canAdminister && (
         <NavLink
@@ -160,6 +166,14 @@ function AppShell() {
             element={
               <RequireAuth>
                 <PermissionsPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/accounting/*"
+            element={
+              <RequireAuth>
+                <AccountingArea />
               </RequireAuth>
             }
           />

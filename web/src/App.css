@@ -846,3 +846,81 @@ label.inline input[type="checkbox"] {
   color: var(--text-secondary);
   font-size: 0.9rem;
 }
+
+/* ---------- Accounting ---------- */
+
+.sub-nav {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 1.5rem;
+}
+
+.sub-nav a {
+  padding: 0.6rem 1rem;
+  color: var(--text-secondary);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  font-size: 0.9rem;
+}
+
+.sub-nav a:hover {
+  color: var(--text-primary);
+}
+
+.sub-nav a.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+  font-weight: 600;
+}
+
+.report {
+  max-width: 60rem;
+}
+
+.report h2 {
+  font-size: 1.15rem;
+  margin: 0 0 1rem;
+  color: var(--text-primary);
+}
+
+/* Figures are compared down a column, so they need to line up digit for digit —
+   a proportional font makes a trial balance genuinely harder to read. */
+.admin-table.numeric td.right,
+.admin-table.numeric th.right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: nowrap;
+}
+
+/* Groups are structure rather than data: they carry a rolled-up total but nothing
+   posts to them, so they read as headings. */
+.admin-table .group-row td {
+  font-weight: 600;
+  background: var(--page-bg);
+}
+
+.admin-table .section-row td {
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 0.75rem;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  background: var(--page-bg);
+  border-top: 1px solid var(--border);
+  padding-top: 0.85rem;
+}
+
+.admin-table tfoot td {
+  font-weight: 700;
+  border-top: 2px solid var(--border);
+  padding: 0.7rem 0.9rem;
+  color: var(--text-primary);
+}
+
+.admin-table tfoot td.right {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}

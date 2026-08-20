@@ -20,6 +20,10 @@ public static class AccountingRegistration
         // The engine collects guards without knowing what any of them check.
         services.AddScoped<ITransitionGuard, GlPostingGuard>();
 
+        // Submitting a sales invoice is the moment the sale enters the books.
+        services.AddScoped<ITransitionEffect, SalesInvoicePosting>();
+        services.AddScoped<FinancialStatements>();
+
         return services;
     }
 }

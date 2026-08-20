@@ -22,6 +22,8 @@ public class AccountingModule
     public const string FiscalPeriod = "fiscal_period";
     public const string JournalEntry = "gl_entry";
     public const string JournalLine = "gl_entry_line";
+    public const string SalesInvoice = "sales_invoice";
+    public const string SalesInvoiceLine = "sales_invoice_line";
 
     private readonly HeraDbContext _context;
     private readonly MetadataService _metadata;
@@ -44,6 +46,9 @@ public class AccountingModule
         await CreateAccountAsync(module.Id);
         await CreateFiscalPeriodAsync(module.Id);
         await CreateJournalAsync(module.Id);
+        await CreateSalesInvoiceAsync(module.Id);
+        await SeedStarterChartAsync();
+        await SeedCurrentYearPeriodsAsync();
         await GrantDefaultPermissionsAsync();
     }
 
@@ -64,6 +69,11 @@ public class AccountingModule
         var wanted = new Dictionary<string, PermissionType[]>
         {
             [JournalEntry] = new[]
+            {
+                PermissionType.Read, PermissionType.Write,
+                PermissionType.Create, PermissionType.Submit
+            },
+            [SalesInvoice] = new[]
             {
                 PermissionType.Read, PermissionType.Write,
                 PermissionType.Create, PermissionType.Submit
@@ -206,6 +216,169 @@ public class AccountingModule
             validation: "sum(lines.debit) == sum(lines.credit)");
 
         await _metadata.SetDisplayFieldAsync(await Load("gl_entry"), "narration");
+    }
+
+    /// <summary>
+    /// A sales invoice: what a salesperson understands. Submitting it raises the ledger entry
+    /// an accountant understands, so the two can never describe different events.
+    /// </summary>
+    private async Task CreateSalesInvoiceAsync(Guid moduleId)
+    {
+        if (await _context.EntityDefinitions.AnyAsync(e => e.Name == SalesInvoiceLine)) return;
+
+        await Create(moduleId, SalesInvoiceLine, "Invoice Line", isChildTable: true);
+        var line = await Load(SalesInvoiceLine);
+        await Field(line, "description", "Description", FieldType.Data, required: true, inList: true);
+        await Field(line, "quantity", "Qty", FieldType.Float, required: true, inList: true,
+            validation: "quantity > 0");
+        await Field(line, "rate", "Rate", FieldType.Currency, required: true, inList: true);
+
+        await Create(moduleId, SalesInvoice, "Sales Invoice", isSubmittable: true);
+        var invoice = await Load(SalesInvoice);
+
+        await Field(invoice, "reference", "Reference", FieldType.Data,
+            required: true, inList: true, unique: true);
+        await Field(invoice, "customer", "Customer", FieldType.Link,
+            required: true, inList: true, options: "contact");
+        await Field(invoice, "invoice_date", "Date", FieldType.Date, required: true, inList: true);
+        await Field(invoice, "total", "Total", FieldType.Currency, required: true, inList: true);
+
+        // The total has to agree with the lines, or the ledger entry raised from it would
+        // record a different amount than the document shows.
+        await Field(invoice, "lines", "Lines", FieldType.Table, options: SalesInvoiceLine,
+            validation: "total == sum(lines.rate)");
+
+        await _metadata.SetDisplayFieldAsync(await Load(SalesInvoice), "reference");
+    }
+
+    /// <summary>
+    /// A minimal chart, so the module is usable on first run and invoice posting has the
+    /// accounts it looks for. Real deployments replace this; nothing depends on the specific
+    /// names beyond the two codes SalesInvoicePosting resolves.
+    /// </summary>
+    private async Task SeedStarterChartAsync()
+    {
+        var entity = await Load(Account);
+        if (await AnyRowsAsync(entity.TableName)) return;
+
+        var assets = await InsertAccountAsync(entity, "1000", "Assets", "Asset", true, null);
+        await InsertAccountAsync(entity, "1100", "Bank", "Asset", false, assets);
+        await InsertAccountAsync(entity, SalesInvoicePosting.ReceivableCode,
+            "Accounts Receivable", "Asset", false, assets);
+
+        var liabilities = await InsertAccountAsync(entity, "2000", "Liabilities", "Liability", true, null);
+        await InsertAccountAsync(entity, "2100", "Accounts Payable", "Liability", false, liabilities);
+
+        await InsertAccountAsync(entity, "3000", "Equity", "Equity", true, null);
+
+        var income = await InsertAccountAsync(entity, "4000", "Income", "Revenue", true, null);
+        await InsertAccountAsync(entity, SalesInvoicePosting.RevenueCode, "Sales", "Revenue", false, income);
+
+        var expenses = await InsertAccountAsync(entity, "5000", "Expenses", "Expense", true, null);
+        await InsertAccountAsync(entity, "5100", "Rent", "Expense", false, expenses);
+    }
+
+    /// <summary>
+    /// Twelve monthly periods for the current calendar year, all open.
+    ///
+    /// Without this a fresh install has a chart of accounts and no period, and every posting
+    /// is refused with "no open fiscal period" — the module looks broken on first use when it
+    /// is merely unconfigured. Monthly rather than annual because closing a month is the unit
+    /// of control people actually want, and periods cannot be split once entries reference them.
+    ///
+    /// A calendar year is a guess: deployments on a different financial year replace these.
+    /// It is a better guess than nothing, and the seed only runs when no periods exist at all.
+    /// </summary>
+    private async Task SeedCurrentYearPeriodsAsync()
+    {
+        var entity = await Load(FiscalPeriod);
+        if (await AnyRowsAsync(entity.TableName)) return;
+
+        var year = DateTime.UtcNow.Year;
+
+        for (var month = 1; month <= 12; month++)
+        {
+            var start = new DateTime(year, month, 1);
+            var end = start.AddMonths(1).AddDays(-1);
+
+            await InsertPeriodAsync(entity, start.ToString("MMM yyyy"), start, end);
+        }
+    }
+
+    private async Task InsertPeriodAsync(
+        EntityDefinition entity, string name, DateTime start, DateTime end)
+    {
+        var data = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["period_name"] = name,
+            ["start_date"] = start.ToString("yyyy-MM-dd"),
+            ["end_date"] = end.ToString("yyyy-MM-dd"),
+            ["status"] = "Open"
+        });
+
+        var connection = _context.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync();
+
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            $"INSERT INTO \"{entity.TableName}\" " +
+            "(\"id\", \"created_at\", \"modified_at\", \"custom_data\") " +
+            "VALUES (@id, @now, @now, @data::jsonb)";
+
+        foreach (var (n, v) in new (string, object?)[]
+                 { ("id", Guid.NewGuid()), ("now", DateTime.UtcNow), ("data", data) })
+        {
+            var p = command.CreateParameter();
+            p.ParameterName = n;
+            p.Value = v ?? DBNull.Value;
+            command.Parameters.Add(p);
+        }
+
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task<bool> AnyRowsAsync(string table)
+    {
+        var connection = _context.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync();
+
+        using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT 1 FROM \"{table}\" LIMIT 1";
+        return await command.ExecuteScalarAsync() != null;
+    }
+
+    private async Task<Guid> InsertAccountAsync(
+        EntityDefinition entity, string code, string name, string type, bool isGroup, Guid? parent)
+    {
+        var id = Guid.NewGuid();
+        var data = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["account_code"] = code,
+            ["account_name"] = name,
+            ["account_type"] = type,
+            ["is_group"] = isGroup
+        });
+
+        var connection = _context.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open) await connection.OpenAsync();
+
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            $"INSERT INTO \"{entity.TableName}\" " +
+            "(\"id\", \"created_at\", \"modified_at\", \"parent_id\", \"custom_data\") " +
+            "VALUES (@id, @now, @now, @parent, @data::jsonb)";
+
+        foreach (var (n, v) in new (string, object?)[]
+                 { ("id", id), ("now", DateTime.UtcNow), ("parent", parent), ("data", data) })
+        {
+            var p = command.CreateParameter();
+            p.ParameterName = n;
+            p.Value = v ?? DBNull.Value;
+            command.Parameters.Add(p);
+        }
+
+        await command.ExecuteNonQueryAsync();
+        return id;
     }
 
     // ---------------------------------------------------------------------------------

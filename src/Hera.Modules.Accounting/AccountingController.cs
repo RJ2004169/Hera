@@ -24,15 +24,18 @@ public class AccountingController : ControllerBase
     private readonly HeraDbContext _context;
     private readonly IPermissionService _permissions;
     private readonly GlPostingService _gl;
+    private readonly FinancialStatements _statements;
 
     public AccountingController(
         HeraDbContext context,
         IPermissionService permissions,
-        GlPostingService gl)
+        GlPostingService gl,
+        FinancialStatements statements)
     {
         _context = context;
         _permissions = permissions;
         _gl = gl;
+        _statements = statements;
     }
 
     private Guid? GetUserId()
@@ -189,4 +192,74 @@ public class AccountingController : ControllerBase
                 children = Assemble(all, a.Id)
             })
             .ToList();
+
+    /// <summary>
+    /// GET /api/accounting/profit-and-loss — revenue less expenses over a period.
+    ///
+    /// Balances are presented sign-corrected, so revenue reads positive. The raw ledger figure
+    /// for a credit-normal account is negative, and reporting it that way is the most common
+    /// way a home-grown ledger produces statements that balance perfectly and read as nonsense.
+    /// </summary>
+    [HttpGet("profit-and-loss")]
+    public async Task<IActionResult> ProfitAndLoss(
+        [FromQuery] DateTime? from = null,
+        [FromQuery] DateTime? to = null)
+    {
+        var userId = GetUserId();
+        if (userId == null) return Unauthorized(new { error = "User ID not found in token" });
+        if (!await CanReadLedgerAsync(userId.Value)) return Denied();
+
+        var (income, expenses, net) = await _statements.ProfitAndLossAsync(from, to);
+
+        return Ok(new
+        {
+            from,
+            to,
+            income = income.Select(Present),
+            expenses = expenses.Select(Present),
+            totalIncome = income.Sum(l => l.Balance),
+            totalExpenses = expenses.Sum(l => l.Balance),
+            netProfit = net
+        });
+    }
+
+    /// <summary>
+    /// GET /api/accounting/balance-sheet — what is held, and who has a claim on it.
+    ///
+    /// Profit earned but not yet moved to retained earnings is added to the equity side; it
+    /// belongs to the owners either way. Without it the statement never balances, and the gap
+    /// is exactly the period's profit.
+    /// </summary>
+    [HttpGet("balance-sheet")]
+    public async Task<IActionResult> BalanceSheet([FromQuery] DateTime? asAt = null)
+    {
+        var userId = GetUserId();
+        if (userId == null) return Unauthorized(new { error = "User ID not found in token" });
+        if (!await CanReadLedgerAsync(userId.Value)) return Denied();
+
+        var (assets, liabilities, equity, retained, balances) =
+            await _statements.BalanceSheetAsync(asAt);
+
+        return Ok(new
+        {
+            asAt,
+            assets = assets.Select(Present),
+            liabilities = liabilities.Select(Present),
+            equity = equity.Select(Present),
+            totalAssets = assets.Sum(l => l.Balance),
+            totalLiabilities = liabilities.Sum(l => l.Balance),
+            totalEquity = equity.Sum(l => l.Balance) + retained,
+            retainedProfit = retained,
+            balances
+        });
+    }
+
+    private static object Present(StatementLine line) => new
+    {
+        code = line.Code,
+        account = line.Name,
+        isGroup = line.IsGroup,
+        balance = line.Balance,
+        children = line.Children.Select(Present)
+    };
 }

@@ -26,6 +26,8 @@ public class DataController : ControllerBase
     private readonly TreeService _tree;
     // Modules contribute checks; the engine runs them without knowing what they are for.
     private readonly IEnumerable<ITransitionGuard> _transitionGuards;
+    // What a transition *means* to a module, as opposed to whether it is allowed.
+    private readonly IEnumerable<ITransitionEffect> _transitionEffects;
 
     public DataController(
         HeraDbContext context,
@@ -34,7 +36,8 @@ public class DataController : ControllerBase
         RecordValidator validator,
         WorkflowService workflow,
         TreeService tree,
-        IEnumerable<ITransitionGuard> transitionGuards)
+        IEnumerable<ITransitionGuard> transitionGuards,
+        IEnumerable<ITransitionEffect> transitionEffects)
     {
         _context = context;
         _permissionService = permissionService;
@@ -43,6 +46,7 @@ public class DataController : ControllerBase
         _workflow = workflow;
         _tree = tree;
         _transitionGuards = transitionGuards;
+        _transitionEffects = transitionEffects;
     }
 
     /// <summary>
@@ -974,6 +978,14 @@ public class DataController : ControllerBase
             {
                 await dbTransaction.RollbackAsync();
                 return BadRequest(new { error = result.Error });
+            }
+
+            // Effects run inside the same transaction, so a failure here takes the
+            // transition with it rather than leaving a submitted record with none of its
+            // consequences applied.
+            foreach (var effect in _transitionEffects.Where(e => e.AppliesTo(entityDef, transitionName)))
+            {
+                await effect.ApplyAsync(entityDef, id);
             }
 
             await dbTransaction.CommitAsync();
