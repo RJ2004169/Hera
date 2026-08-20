@@ -22,6 +22,7 @@ builder.Services.AddControllers();
 builder.Services.AddHeraOpenIddict();
 builder.Services.AddScoped<TableGenerationService>();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
+builder.Services.AddScoped<FormLayoutService>();
 
 var app = builder.Build();
 
@@ -30,8 +31,9 @@ using (var scope = app.Services.CreateScope())
 {
     var dbContext = scope.ServiceProvider.GetRequiredService<HeraDbContext>();
     var tableGenService = scope.ServiceProvider.GetRequiredService<TableGenerationService>();
+    var formLayoutService = scope.ServiceProvider.GetRequiredService<FormLayoutService>();
     await dbContext.Database.MigrateAsync();
-    await SeedInitialData(dbContext, tableGenService);
+    await SeedInitialData(dbContext, tableGenService, formLayoutService);
 }
 
 // Configure the HTTP request pipeline
@@ -53,7 +55,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }))
 app.Run();
 
 // Seed function
-async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGenService)
+async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGenService, FormLayoutService formLayoutService)
 {
     // Create roles if they don't exist (individually, not as a group)
     var adminRoleExists = await context.Roles.AnyAsync(r => r.Name == "Admin");
@@ -237,6 +239,9 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
 
     // Generate the table
     await tableGenService.CreateTableAsync(contactEntity);
+
+    // Generate default form layout
+    await formLayoutService.CreateDefaultLayoutAsync(contactEntity);
 
     // Seed permissions (if not already done)
     var permissionsExist = await context.PermissionRules.AnyAsync();

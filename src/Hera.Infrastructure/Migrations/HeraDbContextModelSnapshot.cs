@@ -244,6 +244,108 @@ namespace Hera.Infrastructure.Migrations
                     b.ToTable("FieldDefinitions");
                 });
 
+            modelBuilder.Entity("Hera.Core.Metadata.FormLayout", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<Guid>("EntityDefinitionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ModifiedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
+                    b.Property<int>("Version")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<int>("ViewType")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EntityDefinitionId", "ViewType")
+                        .IsUnique();
+
+                    b.ToTable("FormLayouts");
+                });
+
+            modelBuilder.Entity("Hera.Core.Metadata.FormSection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Collapsed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("ColumnCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<Guid>("FormLayoutId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FormLayoutId");
+
+                    b.ToTable("FormSections");
+                });
+
+            modelBuilder.Entity("Hera.Core.Metadata.FormSectionField", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ColumnSpan")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
+                    b.Property<Guid>("FieldDefinitionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("FormSectionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Widget")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FieldDefinitionId");
+
+                    b.HasIndex("FormSectionId");
+
+                    b.ToTable("FormSectionFields");
+                });
+
             modelBuilder.Entity("Hera.Core.Metadata.Module", b =>
                 {
                     b.Property<Guid>("Id")
@@ -355,6 +457,47 @@ namespace Hera.Infrastructure.Migrations
                     b.Navigation("EntityDefinition");
                 });
 
+            modelBuilder.Entity("Hera.Core.Metadata.FormLayout", b =>
+                {
+                    b.HasOne("Hera.Core.Metadata.EntityDefinition", "EntityDefinition")
+                        .WithMany()
+                        .HasForeignKey("EntityDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("EntityDefinition");
+                });
+
+            modelBuilder.Entity("Hera.Core.Metadata.FormSection", b =>
+                {
+                    b.HasOne("Hera.Core.Metadata.FormLayout", "FormLayout")
+                        .WithMany("Sections")
+                        .HasForeignKey("FormLayoutId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("FormLayout");
+                });
+
+            modelBuilder.Entity("Hera.Core.Metadata.FormSectionField", b =>
+                {
+                    b.HasOne("Hera.Core.Metadata.FieldDefinition", "FieldDefinition")
+                        .WithMany()
+                        .HasForeignKey("FieldDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Hera.Core.Metadata.FormSection", "FormSection")
+                        .WithMany("Fields")
+                        .HasForeignKey("FormSectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("FieldDefinition");
+
+                    b.Navigation("FormSection");
+                });
+
             modelBuilder.Entity("Hera.Core.Permissions.PermissionRule", b =>
                 {
                     b.HasOne("Hera.Core.Auth.Role", "Role")
@@ -372,6 +515,16 @@ namespace Hera.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("Hera.Core.Metadata.EntityDefinition", b =>
+                {
+                    b.Navigation("Fields");
+                });
+
+            modelBuilder.Entity("Hera.Core.Metadata.FormLayout", b =>
+                {
+                    b.Navigation("Sections");
+                });
+
+            modelBuilder.Entity("Hera.Core.Metadata.FormSection", b =>
                 {
                     b.Navigation("Fields");
                 });

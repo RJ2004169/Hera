@@ -24,6 +24,11 @@ public class HeraDbContext : DbContext
     // Permissions
     public DbSet<PermissionRule> PermissionRules => Set<PermissionRule>();
 
+    // Form Layout
+    public DbSet<FormLayout> FormLayouts => Set<FormLayout>();
+    public DbSet<FormSection> FormSections => Set<FormSection>();
+    public DbSet<FormSectionField> FormSectionFields => Set<FormSectionField>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -31,6 +36,7 @@ public class HeraDbContext : DbContext
         ConfigureAuth(modelBuilder);
         ConfigureMetadata(modelBuilder);
         ConfigurePermissions(modelBuilder);
+        ConfigureFormLayout(modelBuilder);
     }
 
     private static void ConfigureAuth(ModelBuilder modelBuilder)
@@ -130,6 +136,48 @@ public class HeraDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.RoleId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+    }
+
+    private static void ConfigureFormLayout(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<FormLayout>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.EntityDefinitionId, e.ViewType }).IsUnique();
+            entity.Property(e => e.Version).HasDefaultValue(1);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.ModifiedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.HasOne(e => e.EntityDefinition)
+                .WithMany()
+                .HasForeignKey(e => e.EntityDefinitionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<FormSection>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Label).IsRequired().HasMaxLength(256);
+            entity.Property(e => e.ColumnCount).HasDefaultValue(1);
+            entity.Property(e => e.Collapsed).HasDefaultValue(false);
+            entity.HasOne(e => e.FormLayout)
+                .WithMany(fl => fl.Sections)
+                .HasForeignKey(e => e.FormLayoutId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<FormSectionField>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.ColumnSpan).HasDefaultValue(1);
+            entity.Property(e => e.Widget).HasMaxLength(128);
+            entity.HasOne(e => e.FormSection)
+                .WithMany(fs => fs.Fields)
+                .HasForeignKey(e => e.FormSectionId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.FieldDefinition)
+                .WithMany()
+                .HasForeignKey(e => e.FieldDefinitionId);
         });
     }
 }

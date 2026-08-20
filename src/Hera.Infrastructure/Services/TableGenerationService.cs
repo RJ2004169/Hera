@@ -24,14 +24,16 @@ public class TableGenerationService
 
             var sql = GenerateCreateTableSQL(entity, fields);
 
-            using (var connection = _context.Database.GetDbConnection())
+            var connection = _context.Database.GetDbConnection();
+            if (connection.State != System.Data.ConnectionState.Open)
             {
                 await connection.OpenAsync();
-                using (var command = connection.CreateCommand())
-                {
-                    command.CommandText = sql;
-                    await command.ExecuteNonQueryAsync();
-                }
+            }
+
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = sql;
+                await command.ExecuteNonQueryAsync();
             }
 
             return true;
