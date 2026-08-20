@@ -181,3 +181,53 @@ The top nav is built from `/Metadata/entities`, so defining an entity makes it r
 without touching the frontend. That endpoint now filters to entities the caller can read and
 excludes child tables — previously it was unauthenticated and returned every entity with all
 its fields, which is disclosure in its own right.
+
+## 16. Optimistic concurrency is opt-in via If-Match
+
+CLAUDE.md specified optimistic concurrency on `modified_at`. It had never been built, so two
+people editing the same record both succeeded and the later write silently discarded the
+earlier one — no error, nothing in the response to suggest anything was lost. Confirmed by
+firing five concurrent writes at one field: one won, four vanished without trace.
+
+A caller now sends `If-Match: <modified_at>` and the update is restricted to that version;
+a stale one gets 412 with an instruction to reload. Reads return `modified_at` so there is
+something to send back.
+
+**Opt-in rather than mandatory**, which is the uncomfortable part: omitting the header keeps
+the old last-write-wins behaviour. Requiring it would break every existing caller. The
+frontend should adopt it, and once it has, requiring it is a one-line change worth making.
+
+## 17. Unknown field names are rejected rather than ignored
+
+Sending `frist_name` used to succeed and store nothing. In a system where fields are defined
+at runtime, a typo and a renamed field look identical from the client, and "saved
+successfully" while dropping the value is the worst possible answer.
+
+Now a 400 naming the field. System columns (`id`, `modified_at`, and so on) are still
+accepted and ignored, because a form that loaded a record and posts it back whole will
+legitimately include them — that is an echo, not a typo.
+
+## 18. Database rejections are translated, not leaked
+
+Constraint violations, overflows, and encoding errors surfaced as 500s quoting a Postgres
+SQL state. Those are the caller sending something invalid, not the server breaking. They map
+to 400 with a plain sentence. NUL characters are caught earlier still, at the JSON boundary.
+
+## 19. A malformed cursor is an error; a stale one is not
+
+They had been treated the same, both silently restarting from page one — which is how a
+paging client loops forever without ever being told why.
+
+A cursor that does not decode is now a 400. A cursor that decodes but no longer matches any
+row still works, because the seek is by value: a page whose anchor row was deleted simply
+continues from where those values would have been. Verified.
+
+## 20. A rule does not fire on a field left blank
+
+`discount_pct >= 0 and discount_pct <= 100` rejected every invoice with no discount, because
+comparisons against null are false. An optional field with a rule could never be left empty.
+
+Rules are now skipped unless every field they mention has a value. Whether a value is
+required is what `IsRequired` is for; a rule constrains a value that exists. The client-side
+check already worked this way, so the two had been disagreeing — a form would save something
+the API then refused.

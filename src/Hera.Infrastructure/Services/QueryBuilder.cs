@@ -29,6 +29,7 @@ public class QueryBuilder
 
     private string? _whereFragment;
     private string? _permissionFragment;
+    private DateTime? _expectedModifiedAt;
     private IReadOnlySet<string>? _readableFields;
     private IReadOnlyList<string?>? _cursorValues;
     private int _limit = DefaultLimit;
@@ -194,6 +195,20 @@ public class QueryBuilder
         return this;
     }
 
+    /// <summary>
+    /// Restricts an update to the exact version of the record the caller read.
+    ///
+    /// Without it, two people editing the same record both succeed and the later write
+    /// silently discards the earlier one — with no error, and nothing in the response to
+    /// suggest anything was lost. Adding the timestamp to the WHERE turns that into a
+    /// conflict the caller can be told about.
+    /// </summary>
+    public QueryBuilder ExpectUnchangedSince(DateTime? modifiedAt)
+    {
+        _expectedModifiedAt = modifiedAt;
+        return this;
+    }
+
     private string WhereClause(params string?[] extraClauses)
     {
         var clauses = new List<string>();
@@ -341,7 +356,16 @@ public class QueryBuilder
         _parameters["modified_at"] = DateTime.UtcNow;
         _parameters["id"] = id;
 
-        var sql = $"UPDATE \"{_entity.TableName}\" SET {string.Join(", ", setClauses)}{WhereClause("\"id\" = @id")}";
+        string? concurrency = null;
+        if (_expectedModifiedAt.HasValue)
+        {
+            // Compared to the microsecond, matching the precision Postgres stores.
+            concurrency = "\"modified_at\" = @expected_modified_at";
+            _parameters["expected_modified_at"] = _expectedModifiedAt.Value;
+        }
+
+        var sql = $"UPDATE \"{_entity.TableName}\" SET {string.Join(", ", setClauses)}" +
+                  WhereClause("\"id\" = @id", concurrency);
         return (sql, _parameters);
     }
 
@@ -490,6 +514,9 @@ public class QueryBuilder
         }
 
         Add("id");
+        // Always returned: it is the token a caller sends back to prove it is updating the
+        // version of the record it actually read.
+        Add("modified_at");
         foreach (var field in _selectedFields) Add(field);
         foreach (var key in SortKeys) Add(key.Field);
 

@@ -168,6 +168,69 @@ public class DataController : ControllerBase
 
     private IActionResult DenyAccess() => StatusCode(403, new { error = "Access denied" });
 
+    /// <summary>
+    /// Reads the If-Match header as the record version the caller believes it is updating.
+    /// Absent means no concurrency check was requested.
+    /// </summary>
+    private DateTime? ParseIfMatch()
+    {
+        var header = Request.Headers.IfMatch.ToString().Trim().Trim('"');
+        if (string.IsNullOrEmpty(header)) return null;
+
+        return DateTime.TryParse(
+            header,
+            System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.RoundtripKind,
+            out var parsed)
+            ? parsed
+            : null;
+    }
+
+    private async Task<bool> RecordExistsAsync(EntityDefinition entityDef, Guid id)
+    {
+        var result = await ExecuteScalarAsync(
+            $"SELECT 1 FROM \"{entityDef.TableName}\" WHERE \"id\" = @id LIMIT 1",
+            new Dictionary<string, object> { ["id"] = id });
+
+        return result != null;
+    }
+
+    /// <summary>
+    /// Turns a database-level rejection of the caller's data into a 400 naming the problem.
+    ///
+    /// Postgres enforces constraints the application also checks, and a few it alone can
+    /// judge. When one fires, the caller sent something invalid — reporting that as a 500
+    /// quoting an SQL state code blames the server for a client mistake and tells nobody
+    /// anything useful.
+    /// </summary>
+    private IActionResult? TranslateDataError(Exception ex)
+    {
+        if (ex is InvalidValueException invalid)
+        {
+            return BadRequest(new { error = invalid.Message });
+        }
+
+        var postgres = ex as Npgsql.PostgresException
+                       ?? ex.InnerException as Npgsql.PostgresException;
+
+        if (postgres == null) return null;
+
+        var message = postgres.SqlState switch
+        {
+            "22001" => "A value is too long for its field.",
+            "22003" => "A number is too large for its field.",
+            "22007" or "22008" => "A date value is not valid.",
+            "22021" => "A text value contains characters that cannot be stored.",
+            "22P02" => "A value is not valid for its field type.",
+            "23502" => "A required value is missing.",
+            "23505" => "That value is already used and must be unique.",
+            "23514" => "A value breaks a constraint on its field.",
+            _ => null
+        };
+
+        return message == null ? null : BadRequest(new { error = message });
+    }
+
     private System.Data.Common.DbCommand CreateCommand(
         string sql,
         IReadOnlyDictionary<string, object> parameters)
@@ -379,7 +442,7 @@ public class DataController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(500, new { error = ex.Message });
+            return TranslateDataError(ex) ?? StatusCode(500, new { error = ex.Message });
         }
     }
 
@@ -473,7 +536,7 @@ public class DataController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(500, new { error = ex.Message });
+            return TranslateDataError(ex) ?? StatusCode(500, new { error = ex.Message });
         }
     }
 
@@ -556,7 +619,7 @@ public class DataController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(500, new { error = ex.Message });
+            return TranslateDataError(ex) ?? StatusCode(500, new { error = ex.Message });
         }
     }
 
@@ -616,16 +679,34 @@ public class DataController : ControllerBase
                 });
             }
 
-            var (sql, parameters) = queryBuilder.BuildUpdateQuery(id, normalized);
+            // If-Match carries the modified_at the caller last read. Sending it turns a
+            // silent lost update into a reported conflict; omitting it keeps the old
+            // last-write-wins behaviour for callers that have not adopted it.
+            var expectedVersion = ParseIfMatch();
+
+            var (sql, parameters) = queryBuilder
+                .ExpectUnchangedSince(expectedVersion)
+                .BuildUpdateQuery(id, normalized);
 
             await using var transaction = await _context.Database.BeginTransactionAsync();
 
             var rowsAffected = await ExecuteNonQueryAsync(sql, parameters);
             if (rowsAffected == 0)
             {
-                // Either no such record, or one the caller's row-level rules hide. Both
-                // answer the same way, so the response does not confirm it exists.
                 await transaction.RollbackAsync();
+
+                // Nothing matched. Distinguish "someone else changed it" from "it is not
+                // there" — but only when the caller asked for the check, and only for a
+                // record they can already see, so this cannot be used to probe.
+                if (expectedVersion.HasValue && await RecordExistsAsync(entityDef, id))
+                {
+                    return StatusCode(412, new
+                    {
+                        error = "This record changed since you loaded it. " +
+                                "Reload and reapply your changes."
+                    });
+                }
+
                 return NotFound(new { error = "Record not found" });
             }
 
@@ -718,7 +799,7 @@ public class DataController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(500, new { error = ex.Message });
+            return TranslateDataError(ex) ?? StatusCode(500, new { error = ex.Message });
         }
     }
 

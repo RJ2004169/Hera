@@ -64,7 +64,7 @@ public class WorkflowServiceTests : IDisposable
 
         var states = await _workflow.GetStatesAsync(_invoice.Id);
 
-        Assert.Equal("Draft", Assert.Single(states.Where(s => s.IsInitial)).Name);
+        Assert.Equal("Draft", Assert.Single(states, s => s.IsInitial).Name);
     }
 
     [Fact]

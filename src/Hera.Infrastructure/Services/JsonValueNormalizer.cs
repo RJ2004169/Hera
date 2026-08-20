@@ -2,6 +2,12 @@ using System.Text.Json;
 
 namespace Hera.Infrastructure.Services;
 
+/// <summary>A value the caller sent that cannot be stored. A client error, not a fault.</summary>
+public class InvalidValueException : Exception
+{
+    public InvalidValueException(string message) : base(message) { }
+}
+
 /// <summary>
 /// ASP.NET Core binds a loosely-typed JSON body to Dictionary&lt;string, object&gt; using boxed
 /// JsonElement values, not native CLR types. Handing a JsonElement straight to Npgsql
@@ -52,7 +58,17 @@ public static class JsonValueNormalizer
     private static object NormalizeString(JsonElement element)
     {
         var text = element.GetString();
-        return string.IsNullOrEmpty(text) ? DBNull.Value : text;
+        if (string.IsNullOrEmpty(text)) return DBNull.Value;
+
+        // Postgres text columns cannot hold a NUL. Left alone it reaches the driver and
+        // surfaces as a 500 quoting an encoding error, which tells the caller nothing
+        // useful about what they actually sent.
+        if (text.IndexOf('\0') >= 0)
+        {
+            throw new InvalidValueException("A text value cannot contain a null character.");
+        }
+
+        return text;
     }
 
     /// <summary>

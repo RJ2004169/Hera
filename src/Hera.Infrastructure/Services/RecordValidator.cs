@@ -37,6 +37,15 @@ public class RecordValidator
     /// absent required field is an error; on a PATCH it simply is not being changed, and the
     /// value already stored stays as it is.
     /// </summary>
+    /// <summary>
+    /// System columns a caller may echo back without it being a mistake. A form that loaded
+    /// a record and posts it whole will include these; a misspelled field name will not.
+    /// </summary>
+    private static readonly HashSet<string> EchoableColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "id", "created_at", "modified_at", "workflow_state", "amended_from", "parent_id", "idx"
+    };
+
     public async Task<List<ValidationError>> ValidateAsync(
         EntityDefinition entity,
         IReadOnlyList<FieldDefinition> fields,
@@ -45,6 +54,19 @@ public class RecordValidator
         Guid? existingRecordId = null)
     {
         var errors = new List<ValidationError>();
+
+        // A name that matches no field was silently dropped before this, which meant a typo
+        // looked exactly like a successful save. In a system where fields are defined at
+        // runtime, that is the difference between "you renamed it" and "your data is gone".
+        var known = fields.Select(f => f.FieldName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in values.Keys)
+        {
+            if (!known.Contains(name) && !EchoableColumns.Contains(name))
+            {
+                errors.Add(new ValidationError(
+                    name, $"'{entity.Name}' has no field named '{name}'."));
+            }
+        }
 
         foreach (var field in fields)
         {
@@ -163,8 +185,17 @@ public class RecordValidator
     /// <summary>
     /// Runs each field's own <c>validation</c> expression against the submitted values.
     ///
-    /// Only evaluated when every field the expression mentions is present, since a rule like
-    /// <c>discount &lt;= limit</c> cannot be judged on a patch that changes neither.
+    /// Skipped unless every field the rule mentions has an actual value. Two reasons, and
+    /// both matter:
+    ///
+    /// A rule spanning two fields cannot be judged on a patch that changes neither. And an
+    /// optional field left blank must not fail its own rule — comparisons against null are
+    /// false, so <c>discount_pct &gt;= 0</c> would reject every record that simply has no
+    /// discount. Whether a value is required is what <c>IsRequired</c> is for; a rule
+    /// constrains a value that exists.
+    ///
+    /// This matches the client-side check, which already skipped blanks. They have to agree,
+    /// or a form saves something the API then refuses.
     /// </summary>
     private static List<ValidationError> EvaluateFieldExpressions(
         IReadOnlyList<FieldDefinition> fields,
@@ -192,7 +223,10 @@ public class RecordValidator
             }
 
             var referenced = ExpressionSqlCompiler.ReferencedFields(ast);
-            if (!referenced.All(record.ContainsKey)) continue;
+            if (referenced.Any(name => !record.TryGetValue(name, out var v) || v is null))
+            {
+                continue;
+            }
 
             if (!ExpressionEvaluator.EvaluateBoolean(ast, record))
             {
