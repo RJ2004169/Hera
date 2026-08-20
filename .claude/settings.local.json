@@ -6,7 +6,10 @@
       "PowerShell(dotnet --version)",
       "PowerShell(docker --version)",
       "Bash(Start-Sleep -Seconds 5)",
-      "Bash(find /c/Users/rijuj/.nuget/packages/microsoft.openapi/2.7.5/lib -name \"*.dll\" 2>/dev/null | head -5)"
+      "Bash(find /c/Users/rijuj/.nuget/packages/microsoft.openapi/2.7.5/lib -name \"*.dll\" 2>/dev/null | head -5)",
+      "Bash(curl -s http://localhost:5203/swagger/v1/swagger.json)",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(json.dumps\\(d.get\\('components',{}\\).get\\('securitySchemes',{}\\), indent=2\\)\\)\")",
+      "Bash(python3 -m json.tool)"
     ]
   }
 }

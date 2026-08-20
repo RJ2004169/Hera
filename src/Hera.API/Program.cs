@@ -26,11 +26,9 @@ builder.Services.AddSwaggerGen(options =>
     var bearerScheme = new Microsoft.OpenApi.Models.OpenApiSecurityScheme
     {
         Name = "Authorization",
-        Type = Microsoft.OpenApi.Models.SecuritySchemeType.Http,
-        Scheme = "bearer",
-        BearerFormat = "JWT",
+        Type = Microsoft.OpenApi.Models.SecuritySchemeType.ApiKey,
         In = Microsoft.OpenApi.Models.ParameterLocation.Header,
-        Description = "Paste only the token value from /auth/login (no 'Bearer ' prefix — Swagger adds it automatically)."
+        Description = "Paste 'Bearer <token>' (including the word Bearer) from /auth/login. This field sends exactly what you type as the raw header."
     };
     options.AddSecurityDefinition("Bearer", bearerScheme);
     options.AddSecurityRequirement(new Microsoft.OpenApi.Models.OpenApiSecurityRequirement
