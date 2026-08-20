@@ -1,0 +1,105 @@
+@baseUrl = http://localhost:5203
+
+### Health Check
+GET {{baseUrl}}/health
+
+### =====================================
+### AUTH
+### =====================================
+
+# @name loginAdmin
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "admin@hera.local",
+  "password": "admin123"
+}
+
+###
+
+@token = {{loginAdmin.response.body.token}}
+
+# @name loginUser
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "user@hera.local",
+  "password": "user123"
+}
+
+###
+
+# @name loginGuest
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "guest@hera.local",
+  "password": "guest123"
+}
+
+### =====================================
+### SCHEMA (Phase 4A)
+### =====================================
+
+### Get Data Schema - contact
+GET {{baseUrl}}/api/meta/contact
+Authorization: Bearer {{token}}
+
+### Get Form Layout - contact
+GET {{baseUrl}}/api/meta/contact/layout/Form
+Authorization: Bearer {{token}}
+
+### =====================================
+### DATA - Contact CRUD
+### =====================================
+
+### List Contacts
+GET {{baseUrl}}/api/v1/data/contact
+Authorization: Bearer {{token}}
+
+# @name createContact
+### Create Contact
+POST {{baseUrl}}/api/v1/data/contact
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "first_name": "Jane",
+  "last_name": "Doe",
+  "email": "jane@example.com"
+}
+
+###
+
+@newContactId = {{createContact.response.body.id}}
+
+### Get Contact by ID (uses ID from Create above)
+GET {{baseUrl}}/api/v1/data/contact/{{newContactId}}
+Authorization: Bearer {{token}}
+
+### Update Contact
+PATCH {{baseUrl}}/api/v1/data/contact/{{newContactId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "first_name": "Jane",
+  "last_name": "Smith"
+}
+
+### Delete Contact
+DELETE {{baseUrl}}/api/v1/data/contact/{{newContactId}}
+Authorization: Bearer {{token}}
+
+### =====================================
+### DEBUG
+### =====================================
+
+### List Entities
+GET {{baseUrl}}/Metadata/entities
+
+### List Generated Tables
+GET {{baseUrl}}/Metadata/tables
