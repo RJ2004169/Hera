@@ -1,3 +1,4 @@
+import { evaluate } from "./evaluate";
 import type { FieldSchema } from "./types";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -10,8 +11,23 @@ function isBlank(value: unknown): boolean {
   return value === undefined || value === null || value === "";
 }
 
+/**
+ * True when a field's `dependsOn` rule is satisfied, or when it has none.
+ * A hidden field is neither rendered nor validated.
+ */
+export function isVisible(field: FieldSchema, values: Record<string, unknown>): boolean {
+  return evaluate(field.dependsOn?.ast, values);
+}
+
 /** Returns an error message for a single field, or null if it is valid. */
-export function validateField(field: FieldSchema, value: unknown): string | null {
+export function validateField(
+  field: FieldSchema,
+  value: unknown,
+  values: Record<string, unknown> = {}
+): string | null {
+  // A field the user cannot see must not block the form.
+  if (!isVisible(field, values)) return null;
+
   if (isBlank(value)) {
     if (field.required && field.fieldType !== "Check") {
       return `${field.label} is required`;
@@ -67,6 +83,33 @@ export function validateField(field: FieldSchema, value: unknown): string | null
   }
 }
 
+/**
+ * Runs a field's own `validation` rule. Evaluated only when every field it mentions has a
+ * value, since a rule spanning two fields cannot be judged until both are filled in.
+ */
+function checkRule(field: FieldSchema, values: Record<string, unknown>): string | null {
+  const ast = field.validation?.ast;
+  if (!ast) return null;
+
+  const referenced = referencedFields(ast);
+  if (referenced.some((name) => isBlank(values[name]))) return null;
+
+  return evaluate(ast, values)
+    ? null
+    : `${field.label} does not satisfy: ${field.validation?.expr}`;
+}
+
+function referencedFields(node: import("./types").ExpressionNode): string[] {
+  if (node.kind === "field") return node.name ? [node.name] : [];
+  if (node.kind === "binary") {
+    return [
+      ...(node.left ? referencedFields(node.left) : []),
+      ...(node.right ? referencedFields(node.right) : []),
+    ];
+  }
+  return [];
+}
+
 /** Validates every field, returning a map of fieldname -> error message. */
 export function validateAll(
   fields: FieldSchema[],
@@ -74,7 +117,10 @@ export function validateAll(
 ): Record<string, string> {
   const errors: Record<string, string> = {};
   for (const field of fields) {
-    const message = validateField(field, values[field.fieldname]);
+    const message =
+      validateField(field, values[field.fieldname], values) ??
+      (isVisible(field, values) ? checkRule(field, values) : null);
+
     if (message) errors[field.fieldname] = message;
   }
   return errors;

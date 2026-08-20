@@ -166,6 +166,33 @@ first couple of text fields, because nothing in the metadata says which field is
 display name. It also loads only the first 100 records. A `DisplayField` on
 EntityDefinition would fix both properly — see ARCHITECTURE_NOTES.md.
 
+## Server-side validation and conditional fields (Phase 5)
+
+**auto-verified** on the API. **Frontend needs eyes.**
+
+The seeded Invoice now carries real rules: `discount_pct` must be 0–100, a line item's
+`quantity` must be above 0, and `discount_reason` only appears once a discount is entered.
+
+API, already confirmed:
+- [ ] `POST /api/v1/data/invoice` with `{}` → 400 naming each missing required field
+- [ ] A non-date in `invoice_date` and text in `total` → 400 naming both
+- [ ] `discount_pct: 150` → 400 quoting the rule it broke
+- [ ] `total: 10.555` on a 2-decimal Currency → 400. Worth noting: Postgres would have
+      silently *rounded* this, so without the check the number changes without anyone
+      being told
+- [ ] A bad line item → 400 addressed as `items[1].quantity`, so it is findable
+- [ ] A duplicate contact email → 400 naming the field, rather than a 500 quoting a
+      Postgres index name
+- [ ] `PATCH {"total": 88.25}` succeeds without demanding the other required fields
+- [ ] `PATCH {"reference": ""}` → 400, since blanking a required field is different from
+      not touching it
+
+Frontend, unverified:
+- [ ] On the Invoice form, Discount Reason is hidden until Discount % is above 0
+- [ ] Entering 150 in Discount % shows the rule error inline
+- [ ] Clearing Discount % hides Discount Reason again, and any value typed into it is not
+      saved
+
 ---
 
 ## Known gaps, deliberately not built yet
@@ -176,9 +203,8 @@ Not bugs — scope I have not reached. Listed so nothing gets mistaken for broke
   dropdown works around it by fetching the target entity separately.
 - Nested child tables (a child table inside a child table) are not supported, by choice
 - Child rows inherit their parent's permissions; they have no rules of their own
-- No server-side validation: the API accepts values the browser would reject.
-  Client-side validation is a convenience, not a guarantee — anything hitting the API
-  directly bypasses it entirely. This is Phase 5.
+- The Jint script tier for logic beyond the simple grammar is deliberately not built.
+  See PLAN_REVISIONS.md.
 - Workflow (Draft/Submitted/Cancelled) is unbuilt — Phase 6
 - Admin UI for defining entities is unbuilt — Phase 7
 - No refresh tokens: access tokens last 60 minutes and then you log in again

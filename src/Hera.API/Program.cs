@@ -44,6 +44,7 @@ builder.Services.AddScoped<ISecurityVersionProvider, SecurityVersionProvider>();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
 builder.Services.AddScoped<FormLayoutService>();
 builder.Services.AddScoped<ChildTableService>();
+builder.Services.AddScoped<RecordValidator>();
 
 builder.Services.AddCors(options =>
 {
@@ -316,6 +317,7 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
             Id = Guid.NewGuid(), EntityDefinitionId = invoiceItemEntity.Id,
             FieldName = "quantity", Label = "Quantity",
             FieldType = FieldType.Float, StorageMode = StorageMode.Column,
+            ValidationExpression = "quantity > 0",
             IsRequired = true, InListView = true, SortOrder = 2, CreatedAt = DateTime.UtcNow
         },
         new FieldDefinition
@@ -379,10 +381,27 @@ async Task SeedInitialData(HeraDbContext context, TableGenerationService tableGe
         new FieldDefinition
         {
             Id = Guid.NewGuid(), EntityDefinitionId = invoiceEntity.Id,
+            FieldName = "discount_pct", Label = "Discount %",
+            FieldType = FieldType.Float, StorageMode = StorageMode.Column,
+            ValidationExpression = "discount_pct >= 0 and discount_pct <= 100",
+            SortOrder = 5, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceEntity.Id,
+            FieldName = "discount_reason", Label = "Discount Reason",
+            FieldType = FieldType.Data, StorageMode = StorageMode.Column,
+            // Only meaningful once a discount has been entered.
+            DependsOn = "discount_pct > 0",
+            SortOrder = 6, CreatedAt = DateTime.UtcNow
+        },
+        new FieldDefinition
+        {
+            Id = Guid.NewGuid(), EntityDefinitionId = invoiceEntity.Id,
             FieldName = "items", Label = "Items",
             FieldType = FieldType.Table, StorageMode = StorageMode.Column,
             Options = "invoice_item", // Table target, same slot as Link
-            SortOrder = 5, CreatedAt = DateTime.UtcNow
+            SortOrder = 7, CreatedAt = DateTime.UtcNow
         }
     };
     context.FieldDefinitions.AddRange(invoiceFields);

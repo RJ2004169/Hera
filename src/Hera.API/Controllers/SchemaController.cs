@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Hera.Infrastructure;
 using Hera.Core.Metadata;
+using Hera.Core.Expressions;
 using Microsoft.AspNetCore.Authorization;
 using Hera.Core.Permissions;
 using Hera.Infrastructure.Services;
@@ -209,11 +210,24 @@ public class SchemaController : ControllerBase
         if (f.FieldType == FieldType.Select && f.Options != null)
             schema["options"] = f.Options.Split(',').Select(o => o.Trim()).ToList();
 
+        // Rules ship as a parsed tree alongside the source text. The client evaluates the
+        // tree, so there is no second parser to keep in step with this one; the text is kept
+        // for display and for round-tripping in an editor.
         if (f.DependsOn != null)
-            schema["dependsOn"] = new { kind = "simple", expr = f.DependsOn };
+            schema["dependsOn"] = new
+            {
+                kind = "simple",
+                expr = f.DependsOn,
+                ast = ExpressionNode.TryFrom(f.DependsOn)
+            };
 
         if (f.ValidationExpression != null)
-            schema["validation"] = new { kind = "simple", expr = f.ValidationExpression };
+            schema["validation"] = new
+            {
+                kind = "simple",
+                expr = f.ValidationExpression,
+                ast = ExpressionNode.TryFrom(f.ValidationExpression)
+            };
 
         return schema;
     }

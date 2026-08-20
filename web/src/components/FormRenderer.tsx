@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useEntitySchema, useFormLayout } from "../schema/useEntitySchema";
-import { validateAll, validateField } from "../schema/validate";
+import { isVisible, validateAll, validateField } from "../schema/validate";
 import { FieldInput } from "./FieldInput";
 import { ChildTableGrid } from "./ChildTableGrid";
 import { api } from "../api/client";
@@ -57,7 +57,8 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
     // a visible error clears the moment it is fixed.
     if (touched[fieldname]) {
       const field = fieldsByName[fieldname];
-      const message = field ? validateField(field, value) : null;
+      const next = { ...values, [fieldname]: value };
+      const message = field ? validateField(field, value, next) : null;
       setFieldErrors((prev) => {
         const next = { ...prev };
         if (message) next[fieldname] = message;
@@ -70,7 +71,7 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
   function handleBlur(fieldname: string) {
     setTouched((prev) => ({ ...prev, [fieldname]: true }));
     const field = fieldsByName[fieldname];
-    const message = field ? validateField(field, values[fieldname]) : null;
+    const message = field ? validateField(field, values[fieldname], values) : null;
     setFieldErrors((prev) => {
       const next = { ...prev };
       if (message) next[fieldname] = message;
@@ -93,10 +94,19 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
 
     setSaving(true);
     try {
+      // Clear any field the rules currently hide, so a value entered before a condition
+      // flipped is not silently saved along with the rest.
+      const payload = { ...values };
+      for (const field of activeSchema.fields) {
+        if (!isVisible(field, values)) {
+          payload[field.fieldname] = null;
+        }
+      }
+
       if (isEditMode) {
-        await api.patch(`/api/v1/data/${entity}/${recordId}`, values);
+        await api.patch(`/api/v1/data/${entity}/${recordId}`, payload);
       } else {
-        await api.post(`/api/v1/data/${entity}`, values);
+        await api.post(`/api/v1/data/${entity}`, payload);
       }
       navigate(`/${entity}`);
     } catch (err) {
@@ -134,6 +144,10 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
               // A field the caller cannot read is absent from the schema entirely, so a
               // layout can reference one that is not here. Skipping is the right response.
               if (!field) return null;
+
+              // Conditional visibility, evaluated from the tree the server sent. Instant,
+              // with no round trip and no second parser.
+              if (!isVisible(field, values)) return null;
 
               const error = fieldErrors[sf.fieldname];
               const readOnly = field.readOnly || field.access === "read";

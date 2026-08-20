@@ -14,6 +14,26 @@ export type FieldType =
   | "Json"
   | "Code";
 
+/**
+ * A parsed expression, sent by the server so the client never needs its own parser.
+ * One of three shapes: a binary node with op/left/right, a field reference, or a literal.
+ */
+export interface ExpressionNode {
+  kind: "binary" | "field" | "literal";
+  op?: string;
+  left?: ExpressionNode;
+  right?: ExpressionNode;
+  name?: string;
+  value?: string | number;
+}
+
+/** A rule attached to a field: its source text, plus the tree to evaluate. */
+export interface FieldRule {
+  kind: string;
+  expr: string;
+  ast: ExpressionNode | null;
+}
+
 /** A column inside a child-table grid. Never itself a Table field — one level only. */
 export interface ChildFieldSchema {
   fieldname: string;
@@ -43,8 +63,8 @@ export interface FieldSchema {
   options?: string[];
   /** Computed per user: "write" or "read". Unreadable fields are omitted entirely. */
   access?: "write" | "read";
-  dependsOn?: { kind: string; expr: string };
-  validation?: { kind: string; expr: string };
+  dependsOn?: FieldRule;
+  validation?: FieldRule;
 }
 
 export interface DataSchema {

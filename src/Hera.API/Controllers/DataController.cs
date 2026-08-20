@@ -21,15 +21,65 @@ public class DataController : ControllerBase
     private readonly HeraDbContext _context;
     private readonly IPermissionService _permissionService;
     private readonly ChildTableService _childTables;
+    private readonly RecordValidator _validator;
 
     public DataController(
         HeraDbContext context,
         IPermissionService permissionService,
-        ChildTableService childTables)
+        ChildTableService childTables,
+        RecordValidator validator)
     {
         _context = context;
         _permissionService = permissionService;
         _childTables = childTables;
+        _validator = validator;
+    }
+
+    private IActionResult ValidationFailed(List<ValidationError> errors) =>
+        BadRequest(new
+        {
+            error = "Validation failed",
+            errors = errors.Select(e => new { field = e.Field, message = e.Message })
+        });
+
+    /// <summary>
+    /// Validates the parent record and every child row it carries, so a bad line item is
+    /// reported before anything is written rather than surfacing as a database error midway.
+    /// </summary>
+    private async Task<IActionResult?> ValidateAsync(
+        EntityDefinition entityDef,
+        Dictionary<string, object> normalized,
+        IReadOnlyDictionary<string, object> rawValues,
+        bool isPartialUpdate,
+        Guid? existingId)
+    {
+        var errors = await _validator.ValidateAsync(
+            entityDef, entityDef.Fields.ToList(), normalized, isPartialUpdate, existingId);
+
+        foreach (var field in entityDef.Fields.Where(ChildTableService.IsChildTableField))
+        {
+            if (!rawValues.TryGetValue(field.FieldName, out var raw)) continue;
+
+            var childEntity = await _childTables.ResolveChildEntityAsync(field);
+            if (childEntity == null) continue;
+
+            var rows = JsonValueNormalizer.AsRowList(raw);
+            var childFields = childEntity.Fields.ToList();
+
+            for (var i = 0; i < rows.Count; i++)
+            {
+                // A child row is always sent whole, so it is never a partial update.
+                var rowErrors = await _validator.ValidateAsync(
+                    childEntity, childFields, rows[i], isPartialUpdate: false);
+
+                errors.AddRange(rowErrors.Select(e => e with
+                {
+                    Field = $"{field.FieldName}[{i}].{e.Field}"
+                }));
+            }
+        }
+
+        return errors.Count > 0 ? ValidationFailed(errors) : null;
     }
 
     /// <summary>
@@ -428,6 +478,9 @@ public class DataController : ControllerBase
 
             var normalized = NormalizeValues(values);
 
+            var invalid = await ValidateAsync(entityDef, normalized, values, isPartialUpdate: false, null);
+            if (invalid != null) return invalid;
+
             var brokenLinks = await _childTables.FindBrokenLinksAsync(entityDef.Fields, normalized);
             if (brokenLinks.Count > 0)
             {
@@ -512,6 +565,9 @@ public class DataController : ControllerBase
             queryBuilder.PermissionPredicate(rowPredicate);
 
             var normalized = NormalizeValues(values);
+
+            var invalid = await ValidateAsync(entityDef, normalized, values, isPartialUpdate: true, id);
+            if (invalid != null) return invalid;
 
             var brokenLinks = await _childTables.FindBrokenLinksAsync(entityDef.Fields, normalized);
             if (brokenLinks.Count > 0)

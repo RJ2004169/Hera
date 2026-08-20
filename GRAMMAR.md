@@ -52,16 +52,17 @@ The same grammar compiles to four targets:
    - Quick feedback for invalid expressions
 
 2. **Server-side validation** — used in form rules
-   - Compiled to NCalc for evaluation against record data
-   - Runs at save time
+   - Evaluated by walking this grammar's own AST (`ExpressionEvaluator`), not NCalc
+   - NCalc would have meant a second grammar to keep in step; see PLAN_REVISIONS.md
+   - Runs at save time and is the authoritative check
 
 3. **Permission predicates** — used in row-level access control
    - Compiled to parameterized SQL WHERE clauses
    - Filters query results by user/role
 
 4. **Field visibility/dependency rules** — used in form layouts
-   - Parsed to determine which fields are visible
-   - Evaluated client-side and server-side
+   - Parsed server-side; the tree ships in the schema as `dependsOn.ast`
+   - The client evaluates that tree, so there is no second parser to drift
 
 ---
 
