@@ -150,7 +150,11 @@ public class SalesInvoicePosting : ITransitionEffect
         {
             ["entry_date"] = invoice.InvoiceDate.ToString("yyyy-MM-dd"),
             ["narration"] = $"Sales invoice {invoice.Reference}",
-            ["period"] = period.ToString()
+            ["period"] = period.ToString(),
+            // Provenance, so cancelling the invoice can find this entry to reverse without
+            // reading the narration back as prose.
+            ["source_entity"] = AccountingModule.SalesInvoice,
+            ["source_id"] = invoice.Id.ToString()
         });
 
         await using (var command = Command(

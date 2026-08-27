@@ -39,7 +39,11 @@ public class AccountingModule
 
     public async Task InstallAsync()
     {
-        if (await IsInstalledAsync()) return;
+        if (await IsInstalledAsync())
+        {
+            await UpgradeAsync();
+            return;
+        }
 
         var module = await EnsureModuleAsync();
 
@@ -50,6 +54,34 @@ public class AccountingModule
         await SeedStarterChartAsync();
         await SeedCurrentYearPeriodsAsync();
         await GrantDefaultPermissionsAsync();
+    }
+
+    /// <summary>
+    /// Brings an already-installed module up to the current definition.
+    ///
+    /// A module that can only ever be installed fresh is a module that can never ship a second
+    /// version. Fields added here are additive and stored in JSONB, so applying them to a
+    /// populated database costs nothing and leaves existing rows valid.
+    /// </summary>
+    private async Task UpgradeAsync()
+    {
+        var entry = await Load(JournalEntry);
+
+        await EnsureField(entry, "source_entity", "Source Type", FieldType.Data);
+        await EnsureField(entry, "source_id", "Source Document", FieldType.Data);
+        await EnsureField(entry, "reversal_of", "Reverses Entry", FieldType.Data);
+    }
+
+    /// <summary>Adds a field only if it is not already defined, so upgrades can be re-run.</summary>
+    private async Task EnsureField(
+        EntityDefinition entity, string name, string label, FieldType type)
+    {
+        if (entity.Fields.Any(f => string.Equals(f.FieldName, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        await Field(entity, name, label, type);
     }
 
     /// <summary>
@@ -136,7 +168,10 @@ public class AccountingModule
     {
         if (await _context.EntityDefinitions.AnyAsync(e => e.Name == "gl_account")) return;
 
-        await Create(moduleId, "gl_account", "Account", isTree: true, displayField: null);
+        // "Ledger Account" rather than "Account": a CRM-style Account is one of the first
+        // entities a user creates, and two nav items reading "Account" is worse for them than
+        // a slightly longer name is for us.
+        await Create(moduleId, "gl_account", "Ledger Account", isTree: true, displayField: null);
         var entity = await Load("gl_account");
 
         // A chart with two accounts sharing a code is not a chart. Enforced by the validator
@@ -212,6 +247,16 @@ public class AccountingModule
         // The rule that makes it a ledger rather than a list. Expressed in the platform's own
         // validation language, so it is enforced on every write by the same machinery that
         // checks any other rule.
+        // Where the entry came from. Without this the only trace of an entry's origin is its
+        // narration text, and reversing a cancelled document would mean parsing prose to find
+        // what to reverse.
+        await Field(entry, "source_entity", "Source Type", FieldType.Data);
+        await Field(entry, "source_id", "Source Document", FieldType.Data);
+
+        // Set on a reversing entry, naming the entry it cancels out. Also what stops a
+        // document being reversed twice.
+        await Field(entry, "reversal_of", "Reverses Entry", FieldType.Data);
+
         await Field(entry, "lines", "Lines", FieldType.Table, options: "gl_entry_line",
             validation: "sum(lines.debit) == sum(lines.credit)");
 

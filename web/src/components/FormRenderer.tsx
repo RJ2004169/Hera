@@ -46,6 +46,14 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
       .finally(() => setRecordLoading(false));
   }, [entity, recordId]);
 
+  // Every hook must run on every render, so this sits above the early returns below. When it
+  // lived under them the first render bailed out while loading and the second ran one hook
+  // more, which React treats as a fatal error — it tore down the whole app, not just this
+  // form, and only a full page reload brought it back.
+  const handleWorkflowState = useCallback((info: TransitionsResponse) => {
+    setLocked(!info.editable);
+  }, []);
+
   if (schemaLoading || layoutLoading || recordLoading) {
     return <div className="loading">Loading form…</div>;
   }
@@ -60,10 +68,6 @@ export function FormRenderer({ entity, recordId }: FormRendererProps) {
 
   const activeSchema = schema;
   const fieldsByName = Object.fromEntries(activeSchema.fields.map((f) => [f.fieldname, f]));
-
-  const handleWorkflowState = useCallback((info: TransitionsResponse) => {
-    setLocked(!info.editable);
-  }, []);
 
   function handleChange(fieldname: string, value: unknown) {
     setValues((prev) => ({ ...prev, [fieldname]: value }));

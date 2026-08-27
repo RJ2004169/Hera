@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Navigate, NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { api } from "./api/client";
 import { LoginPage } from "./pages/LoginPage";
@@ -10,6 +10,7 @@ import { AccountingArea } from "./accounting/AccountingPages";
 import type { Capabilities } from "./admin/types";
 import { ListView } from "./components/ListView";
 import { FormRenderer } from "./components/FormRenderer";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./App.css";
 
 function RequireAuth({ children }: { children: React.ReactElement }) {
@@ -61,6 +62,10 @@ function EntityNav() {
       cancelled = true;
     };
   }, [isAuthenticated]);
+
+  // Nothing in the nav is reachable while signed out, and offering links that all bounce
+  // back to the login page is worse than offering none.
+  if (!isAuthenticated) return null;
 
   return (
     <nav className="entity-nav">
@@ -137,72 +142,76 @@ function EditRoute() {
 }
 
 function AppShell() {
+  const location = useLocation();
+
   return (
     <div className="app-shell">
       <TopBar />
       <main className="app-main">
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
+        <ErrorBoundary resetKey={location.pathname}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
 
-          {/* Declared before /:entity, which would otherwise capture "admin". */}
-          <Route
-            path="/admin/entities"
-            element={
-              <RequireAuth>
-                <EntityListPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/admin/entities/:entity"
-            element={
-              <RequireAuth>
-                <EntityEditorPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/admin/permissions"
-            element={
-              <RequireAuth>
-                <PermissionsPage />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/accounting/*"
-            element={
-              <RequireAuth>
-                <AccountingArea />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/:entity"
-            element={
-              <RequireAuth>
-                <ListRoute />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/:entity/new"
-            element={
-              <RequireAuth>
-                <NewRoute />
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/:entity/:id"
-            element={
-              <RequireAuth>
-                <EditRoute />
-              </RequireAuth>
-            }
-          />
-          <Route path="/" element={<Navigate to="/contact" replace />} />
-        </Routes>
+            {/* Declared before /:entity, which would otherwise capture "admin". */}
+            <Route
+              path="/admin/entities"
+              element={
+                <RequireAuth>
+                  <EntityListPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/admin/entities/:entity"
+              element={
+                <RequireAuth>
+                  <EntityEditorPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/admin/permissions"
+              element={
+                <RequireAuth>
+                  <PermissionsPage />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/accounting/*"
+              element={
+                <RequireAuth>
+                  <AccountingArea />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/:entity"
+              element={
+                <RequireAuth>
+                  <ListRoute />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/:entity/new"
+              element={
+                <RequireAuth>
+                  <NewRoute />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/:entity/:id"
+              element={
+                <RequireAuth>
+                  <EditRoute />
+                </RequireAuth>
+              }
+            />
+            <Route path="/" element={<Navigate to="/contact" replace />} />
+          </Routes>
+        </ErrorBoundary>
       </main>
     </div>
   );

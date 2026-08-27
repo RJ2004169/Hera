@@ -22,6 +22,10 @@ public static class AccountingRegistration
 
         // Submitting a sales invoice is the moment the sale enters the books.
         services.AddScoped<ITransitionEffect, SalesInvoicePosting>();
+
+        // And cancelling it is the moment the books have to say so, by reversal rather than
+        // by deletion — a posted entry is history, not a draft.
+        services.AddScoped<ITransitionEffect, SalesInvoiceReversal>();
         services.AddScoped<FinancialStatements>();
 
         return services;
