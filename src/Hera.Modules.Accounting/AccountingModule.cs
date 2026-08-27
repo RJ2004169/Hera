@@ -70,6 +70,7 @@ public class AccountingModule
         await EnsureField(entry, "source_entity", "Source Type", FieldType.Data);
         await EnsureField(entry, "source_id", "Source Document", FieldType.Data);
         await EnsureField(entry, "reversal_of", "Reverses Entry", FieldType.Data);
+        await EnsureField(entry, "is_adjustment", "Adjustment", FieldType.Check);
     }
 
     /// <summary>Adds a field only if it is not already defined, so upgrades can be re-run.</summary>
@@ -257,6 +258,11 @@ public class AccountingModule
         // document being reversed twice.
         await Field(entry, "reversal_of", "Reverses Entry", FieldType.Data);
 
+        // What makes a soft-closed period usable: the corrections found while reviewing a
+        // month can still be posted into it, while ordinary entries cannot. Restrict who may
+        // set this with a field-level permission rather than trusting everyone.
+        await Field(entry, "is_adjustment", "Adjustment", FieldType.Check);
+
         await Field(entry, "lines", "Lines", FieldType.Table, options: "gl_entry_line",
             validation: "sum(lines.debit) == sum(lines.credit)");
 
@@ -346,7 +352,13 @@ public class AccountingModule
             var start = new DateTime(year, month, 1);
             var end = start.AddMonths(1).AddDays(-1);
 
-            await InsertPeriodAsync(entity, start.ToString("MMM yyyy"), start, end);
+            // Invariant culture: the month name is an identifier people type into filters and
+            // reports, and it should not depend on the locale of whichever machine ran the seed.
+            await InsertPeriodAsync(
+                entity,
+                start.ToString("MMM yyyy", System.Globalization.CultureInfo.InvariantCulture),
+                start,
+                end);
         }
     }
 

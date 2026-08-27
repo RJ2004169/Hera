@@ -64,16 +64,14 @@ public class GlPostingService
     {
         var problems = new List<string>();
 
-        var period = await GetPeriodStatusAsync(entryId);
-        if (period == null)
+        var state = await GetPeriodStateAsync(entryId);
+        if (state == null)
         {
             problems.Add("This entry has no fiscal period.");
         }
-        else if (!string.Equals(period, "Open", StringComparison.OrdinalIgnoreCase))
+        else
         {
-            // A closed period is where the books stop moving. Corrections after that are
-            // reversing entries in a later period, never edits to this one.
-            problems.Add($"The fiscal period is {period}, so nothing can be posted into it.");
+            problems.AddRange(PeriodPolicy.Refusals(state.Status, state.IsAdjustment));
         }
 
         problems.AddRange(await FindGroupAccountPostingsAsync(entryId));
@@ -82,14 +80,17 @@ public class GlPostingService
         return problems;
     }
 
-    private async Task<string?> GetPeriodStatusAsync(Guid entryId)
+    private record PeriodState(string Status, bool IsAdjustment);
+
+    private async Task<PeriodState?> GetPeriodStateAsync(Guid entryId)
     {
         var (entryTable, entryCol) = await ResolverAsync("gl_entry");
         var (periodTable, periodCol) = await ResolverAsync("fiscal_period");
 
         // The Link is stored as text when JSONB-backed, so it is cast for the join.
         var sql = $"""
-            SELECT {Qualify("p", periodCol("status"))}
+            SELECT {Qualify("p", periodCol("status"))},
+                   COALESCE({Qualify("e", entryCol("is_adjustment"))}, false)
             FROM "{entryTable}" e
             JOIN "{periodTable}" p ON p."id" = ({Qualify("e", entryCol("period"))})::uuid
             WHERE e."id" = @id
@@ -98,8 +99,10 @@ public class GlPostingService
         await using var command = Command(sql);
         Param(command, "id", entryId);
 
-        var result = await command.ExecuteScalarAsync();
-        return result is null or DBNull ? null : result.ToString();
+        await using var reader = await command.ExecuteReaderAsync();
+        if (!await reader.ReadAsync() || reader.IsDBNull(0)) return null;
+
+        return new PeriodState(reader.GetString(0), !reader.IsDBNull(1) && reader.GetBoolean(1));
     }
 
     /// <summary>
